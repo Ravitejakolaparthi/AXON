@@ -1,0 +1,11 @@
+[package]
+name = "axon-notebook"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
