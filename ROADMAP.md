@@ -6,7 +6,9 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 
 - [x] Pin upstream GPUI through GPUI Kit, compile on Arch, verify IPC, dispatch and native windows.
 - [x] Add tabs, explorer, outline, status, resizable side panels, commands, settings and Zen.
-- [ ] Add a theme picker, configurable layouts for all edge panels and more accessible controls.
+- [x] Add rounded notebook cells, inset panels, three theme presets, per-token color overrides and embedded JetBrains Mono with a font picker.
+- [x] Integrate Alacritty PTYs, tabs, resizable splits, scrollback search, selection, copy, paste, shell choice and terminal focus handling.
+- [ ] Add full keyboard accessibility, panel docking, shell integration for command navigation, URL detection and richer terminal input method support.
 
 ## 2–4 · Editor and notebooks
 

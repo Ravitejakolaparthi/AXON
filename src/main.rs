@@ -7,6 +7,8 @@ mod rich;
 #[cfg(feature = "ui-smoke")]
 mod smoke;
 mod state;
+mod terminal;
+mod theme;
 mod ui;
 use axon_notebook::{Book, Cell, atomic, lines};
 use gpui_kit::{
@@ -29,6 +31,7 @@ struct Prompt {
     field: Entity<InputState>,
     index: usize,
     options: Vec<String>,
+    scroll: ScrollHandle,
 }
 struct Axon {
     math: math::Math,
@@ -39,6 +42,9 @@ struct Axon {
     files: Vec<PathBuf>,
     session: Session,
     settings: Settings,
+    dock: terminal::Dock,
+    terminal_focus: FocusHandle,
+    pending_paste: Option<(usize, String)>,
     focus: FocusHandle,
     dialog: Option<Prompt>,
     message: String,
@@ -111,6 +117,9 @@ impl Axon {
             dir,
             session,
             settings,
+            dock: Default::default(),
+            terminal_focus: cx.focus_handle(),
+            pending_paste: None,
             focus,
             dialog: None,
             message: String::new(),
@@ -147,6 +156,15 @@ impl Axon {
                             .into_iter()
                             .map(String::from)
                             .collect(),
+                        "",
+                        w,
+                        cx,
+                    );
+                    false
+                } else if s.dock.has_shells() {
+                    s.prompt(
+                        "Close window",
+                        vec!["Cancel".into(), "End terminal sessions and exit".into()],
                         "",
                         w,
                         cx,
@@ -525,7 +543,7 @@ fn main() {
             }
         })
         .unwrap_or_else(|| std::env::current_dir().unwrap());
-    let settings = Settings::load();
+    let mut settings = Settings::load();
     let session = Session::load();
     let paths = match arg {
         Some(p) if !p.is_dir() => vec![p],
@@ -537,6 +555,16 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             component::Theme::change(component::ThemeMode::Dark, None, cx);
+            theme::install(cx);
+            if settings.font_family != theme::FONT
+                && !cx
+                    .text_system()
+                    .all_font_names()
+                    .contains(&settings.font_family)
+            {
+                settings.font_family = theme::FONT.into();
+            }
+            theme::apply(&settings, cx);
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
             let opts = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -574,6 +602,10 @@ fn main() {
                 #[cfg(feature = "ui-smoke")]
                 if std::env::var_os("AXON_RUN_TEST").is_some() {
                     smoke::start(view.clone(), w, cx);
+                }
+                #[cfg(feature = "ui-smoke")]
+                if std::env::var_os("AXON_TERMINAL_TEST").is_some() {
+                    terminal::smoke(view.clone(), w, cx)
                 }
                 view
             })

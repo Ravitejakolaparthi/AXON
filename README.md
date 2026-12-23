@@ -21,7 +21,7 @@ The other entry points are `cargo run --release`, `./scripts/dev.sh`, `./scripts
 
 ### Arch Linux prerequisites
 
-Use a current Rust toolchain with Cargo, rustfmt and Clippy, plus uv. The native build needs a C/C++ toolchain, pkg-config, Clang, fontconfig, libxcb, libxkbcommon with X11 support, Wayland and OpenSSL. Install a Vulkan loader and GPU driver. The expected Arch package names include `base-devel rust clang pkgconf uv fontconfig libxcb libxkbcommon-x11 wayland openssl vulkan-icd-loader`. Radeon users normally use `vulkan-radeon`. Install a monospace font such as Noto Sans Mono or JetBrains Mono. Check [Zed GPUI](https://gpui.rs/) and the [GPUI Kit repository](https://github.com/longbridge/gpui-kit) if your distribution differs.
+Use a current Rust toolchain with Cargo, rustfmt and Clippy, plus uv. The native build needs a C/C++ toolchain, pkg-config, Clang, fontconfig, libxcb, libxkbcommon with X11 support, Wayland and OpenSSL. Install a Vulkan loader and GPU driver. The expected Arch package names include `base-devel rust clang pkgconf uv fontconfig libxcb libxkbcommon-x11 wayland openssl vulkan-icd-loader`. Radeon users normally use `vulkan-radeon`. AXON embeds JetBrains Mono 2.304 with its SIL Open Font License. System fonts supply the interface and missing glyphs. Check [Zed GPUI](https://gpui.rs/) and the [GPUI Kit repository](https://github.com/longbridge/gpui-kit) if your distribution differs.
 
 The tested interpreter is CPython 3.13. The bridge uses jupyter_client and the selected interpreter needs ipykernel. Install NumPy, Matplotlib, pandas and PyTorch in that interpreter as needed. The setup script chooses Python 3.13 via uv. Set `AXON_PYTHON_VERSION` before first setup to request a different supported interpreter. Development dependencies live under `.venv`. No activation is required.
 
@@ -60,14 +60,46 @@ Other examples cover [manual BatchNorm](examples/batchnorm.ipynb), [bigram count
 
 Drag a cell's empty header area to reorder. Double-click Markdown to edit, then use Escape to render. The command palette also exposes split, merge, duplicate, raw cells, folding, diagnostics, run ranges, script export, stripped copies, recent files, recovery, and Zen mode. Use a unique filename for Save As and exports. Existing destinations are protected.
 
+### Appearance
+
+Press **Ctrl+,** or use the gear on the left rail. Choose **Color theme** for Tokyo Night, One Dark Pro or Nord. Tokyo Night is the default. Each preset sets the notebook chrome, editor syntax, terminal palette and selection colors. Choose **Syntax colors** to override individual tokens such as keywords or comments with a six-digit hex value. Clear a token's value to return to the current preset. Overrides persist across theme changes.
+
+**Font family** searches installed fonts and includes a preview. The editor and terminal share the selected family and size. JetBrains Mono ships in regular, italic, bold and bold italic. Use a monospace family to keep the terminal grid aligned. **Cell corners** accepts 0–24 pixels. These settings apply immediately and persist locally.
+
+### Integrated terminal
+
+Press **Ctrl+J** or **Ctrl+grave** to show or hide the bottom panel. The first open starts an interactive shell in the explorer directory. Further toggles preserve the session. The down arrow beside **+** sets the default executable for new shells. The system login shell is used by default. The shell inherits the app environment independently of the notebook kernel. Activate your virtual environment in the shell if needed.
+
+| Terminal action | Control |
+| --- | --- |
+| Start a separate session | Ctrl+Shift+grave or **+** |
+| Split the active group | Ctrl+Shift+5 or the columns icon |
+| Switch between shells | Ctrl+PageUp / Ctrl+PageDown or click a tab |
+| Resize or maximize | Drag the top edge or a pane divider, or use the expand icon |
+| Copy and paste | Ctrl+Shift+C / Ctrl+Shift+V |
+| Select a word, a line or all history | Double-click, triple-click or Ctrl+Shift+A |
+| Search backward, repeat search | Ctrl+Shift+F, F3 |
+| Scroll a page, jump to top or bottom | Shift+PageUp / PageDown, Shift+Home / End |
+| Zoom the terminal, reset zoom | Ctrl+wheel, Ctrl+0 |
+| Clear scrollback and request a redraw | Ctrl+Shift+K |
+| End the active shell | Ctrl+Shift+W or the trash icon |
+
+Click inside a pane to focus it. Ctrl+C interrupts the foreground program. Right-click for terminal actions. Hold Shift for text selection while an application captures mouse input. Closing the panel with **×** hides running shells. Closing AXON ends them. Shell commands run with your own permissions.
+
 ### Environments and recovery
 
 Click the Python path on the status bar to select a discovered executable or enter an absolute path. Changing it drops that tab's current kernel. AXON discovers project virtual environments, common Conda locations and Python executable paths from kernelspecs. It uses the executable to launch ipykernel. Kernelspec wrapper arguments and non-Python kernels are unsupported.
 
-Settings, session data and recovery notebooks live under `~/.config/axon` or `AXON_HOME`. The settings command edits code font size. Edit the generated `settings.toml` and relaunch for other settings. Examples of accepted keys follow.
+Settings, session data and recovery notebooks live under `~/.config/axon` or `AXON_HOME`. Edit the generated `settings.toml` and relaunch for other settings. Examples of accepted keys follow.
 
 ```toml
+theme = "Tokyo Night"
+font_family = "JetBrains Mono"
 font_size = 14.0
+cell_radius = 12.0
+terminal_height = 264.0
+shell = ""
+scrollback = 10000
 line_height = 1.5
 wrap = false
 autosave_ms = 1800
@@ -78,6 +110,10 @@ primary = 0x8b9cff
 large_grad = 100.0
 small_grad = 0.0000001
 update_warning = 0.2
+
+[syntax]
+keyword = "#bb9af7"
+function = "#7aa2f7"
 
 [shortcuts]
 ctrl-alt-r = "Restart and run all"

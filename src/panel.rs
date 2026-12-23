@@ -7,11 +7,11 @@ const SPEEDS: [&str; 5] = ["¼×", "½×", "1×", "2×", "4×"];
 const PHASES: [&str; 5] = ["forward", "layer", "backward", "accumulate", "update"];
 fn color(phase: &str) -> u32 {
     match phase {
-        "forward" => CYAN,
-        "layer" => BLUE,
-        "backward" | "accumulate" => PURPLE,
-        "update" => GREEN,
-        _ => SUB,
+        "forward" => palette().cyan,
+        "layer" => palette().blue,
+        "backward" | "accumulate" => palette().purple,
+        "update" => palette().green,
+        _ => palette().sub,
     }
 }
 fn fmt(v: &V) -> String {
@@ -33,11 +33,14 @@ fn statistic(k: &str, v: &V) -> Div {
     row()
         .justify_between()
         .py(px(2.))
-        .child(label(k.to_owned(), SUB))
-        .child(label(fmt(v), TEXT))
+        .child(label(k.to_owned(), palette().sub))
+        .child(label(fmt(v), palette().text))
 }
 fn heading(s: &str) -> Div {
-    label(s.to_string(), SUB).text_size(px(11.)).mt_2().mb_1()
+    label(s.to_string(), palette().sub)
+        .text_size(px(11.))
+        .mt_2()
+        .mb_1()
 }
 fn heat(x: f64, scale: usize) -> u32 {
     let rgb = match scale {
@@ -192,7 +195,10 @@ fn heatmap(v: &V, scale: usize) -> String {
         .fold(1e-15, f64::max);
     let mut body = String::new();
     for (i, value) in vals.iter().enumerate() {
-        let c = value.as_f64().map(|x| heat(x / max, scale)).unwrap_or(GOLD);
+        let c = value
+            .as_f64()
+            .map(|x| heat(x / max, scale))
+            .unwrap_or(palette().gold);
         let _ = write!(
             body,
             r##"<rect x="{}" y="{}" width="{unit}" height="{unit}" fill="#{c:06x}"/>"##,
@@ -426,7 +432,14 @@ impl Axon {
         {
             controls = controls.child(
                 hit(format!("replay-{i}"))
-                    .child(icon(name, if i == 2 { GREEN } else { TEXT }))
+                    .child(icon(
+                        name,
+                        if i == 2 {
+                            palette().green
+                        } else {
+                            palette().text
+                        },
+                    ))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if i == 2 {
                             s.play(cx)
@@ -494,7 +507,10 @@ impl Axon {
         }
         col()
             .gap_1()
-            .child(label(format!("RECORDED     {} / {n}", l.step + 1), SUB))
+            .child(label(
+                format!("RECORDED     {} / {n}", l.step + 1),
+                palette().sub,
+            ))
             .child(controls)
             .child(bar)
             .child(jumps)
@@ -503,7 +519,7 @@ impl Axon {
         let l = &self.tab().lens;
         hit(format!("node-{index}-{text}"))
             .text_color(rgb(color(&lines(&l.trace[index]["phase"]))))
-            .when(l.step == index, |r| r.bg(rgb(BORDER)))
+            .when(l.step == index, |r| r.bg(rgb(palette().border)))
             .child(text)
             .on_click(cx.listener(move |s, _, _, cx| {
                 let l = &mut s.current().lens;
@@ -520,23 +536,23 @@ impl Axon {
         }
         area = area.child(
             row()
-                .child(label(fmt(&v["shape"]), CYAN))
-                .child(label(fmt(&v["dtype"]), SUB))
-                .child(label(fmt(&v["device"]), SUB)),
+                .child(label(fmt(&v["shape"]), palette().cyan))
+                .child(label(fmt(&v["dtype"]), palette().sub))
+                .child(label(fmt(&v["device"]), palette().sub)),
         );
         if v["sampled"] == true {
             area = area.child(label(
                 format!("Sampled • {} of {}", v["samples"], v["elements"]),
-                GOLD,
+                palette().gold,
             ))
         }
         if v["notice"].is_string() {
-            area = area.child(label(lines(&v["notice"]), GOLD))
+            area = area.child(label(lines(&v["notice"]), palette().gold))
         }
         if v["values"].is_array() {
             let rank = v["rank"].as_u64().unwrap_or(0);
             if rank == 0 {
-                area = area.child(label(fmt(&v["values"][0]), CYAN).text_size(px(23.)))
+                area = area.child(label(fmt(&v["values"][0]), palette().cyan).text_size(px(23.)))
             } else {
                 let mut views = row().flex_wrap();
                 for (i, text) in [
@@ -550,7 +566,11 @@ impl Axon {
                 {
                     views = views.child(
                         hit(format!("view-{i}"))
-                            .text_color(rgb(if i == l.view { BLUE } else { SUB }))
+                            .text_color(rgb(if i == l.view {
+                                palette().blue
+                            } else {
+                                palette().sub
+                            }))
                             .child(*text)
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 s.current().lens.view = i;
@@ -587,8 +607,8 @@ impl Axon {
                                     .bg(rgb(x
                                         .as_f64()
                                         .map(|x| heat(x / max, l.scale))
-                                        .unwrap_or(GOLD)))
-                                    .hover(|d| d.border_1().border_color(rgb(TEXT)))
+                                        .unwrap_or(palette().gold)))
+                                    .hover(|d| d.border_1().border_color(rgb(palette().text)))
                                     .tooltip(move |w, cx| {
                                         component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
                                     })
@@ -625,8 +645,14 @@ impl Axon {
                 }
                 area = area.child(
                     opts.flex_wrap()
-                        .child(button("Export PNG", "", "PNG", SUB, cx))
-                        .child(button("Export visualization", "download", "SVG", SUB, cx)),
+                        .child(button("Export PNG", "", "PNG", palette().sub, cx))
+                        .child(button(
+                            "Export visualization",
+                            "download",
+                            "SVG",
+                            palette().sub,
+                            cx,
+                        )),
                 )
             }
         }
@@ -665,32 +691,43 @@ impl Axon {
     fn inspect_panel(&self, cx: &Context<Self>) -> Div {
         let l = &self.tab().lens;
         let o = &l.object;
-        let mut area = col()
-            .gap_1()
-            .child(button("Inspect", "scan", "Inspect variable", BLUE, cx));
+        let mut area = col().gap_1().child(button(
+            "Inspect",
+            "scan",
+            "Inspect variable",
+            palette().blue,
+            cx,
+        ));
         if o.is_null() {
             return area
                 .child(label(
                     "Select a name in the editor and press Ctrl+I, or choose a live variable.",
-                    SUB,
+                    palette().sub,
                 ))
-                .child(button("Variables", "boxes", "Variables", CYAN, cx));
+                .child(button(
+                    "Variables",
+                    "boxes",
+                    "Variables",
+                    palette().cyan,
+                    cx,
+                ));
         }
-        area =
-            area.child(
-                row()
-                    .child(label(lines(&o["name"]), CYAN).text_size(px(17.)))
-                    .child(label(lines(&o["type"]), SUB))
-                    .child(div().flex_1())
-                    .child(hit("pin").child(icon("pin", BLUE)).on_click(cx.listener(
-                        |s, _, _, cx| {
+        area = area.child(
+            row()
+                .child(label(lines(&o["name"]), palette().cyan).text_size(px(17.)))
+                .child(label(lines(&o["type"]), palette().sub))
+                .child(div().flex_1())
+                .child(
+                    hit("pin")
+                        .child(icon("pin", palette().blue))
+                        .on_click(cx.listener(|s, _, _, cx| {
                             let l = &mut s.current().lens;
                             l.pins.insert(0, l.object.clone());
                             l.pins.truncate(6);
                             cx.notify()
-                        },
-                    ))),
-            );
+                        })),
+                ),
+        );
         if let Some(layers) = o["layers"].as_array() {
             for k in ["total", "trainable", "frozen", "bytes", "gradient_bytes"] {
                 area = area.child(statistic(k, &o[k]))
@@ -701,12 +738,18 @@ impl Axon {
                     .child(show_svg(architecture(o), 230.))
                     .child(label(
                         "Cyan positive · rose negative. Only captured entries have edges.",
-                        SUB,
+                        palette().sub,
                     ))
                     .child(
                         row()
-                            .child(button("Export visualization", "download", "SVG", SUB, cx))
-                            .child(button("Export PNG", "", "PNG", SUB, cx)),
+                            .child(button(
+                                "Export visualization",
+                                "download",
+                                "SVG",
+                                palette().sub,
+                                cx,
+                            ))
+                            .child(button("Export PNG", "", "PNG", palette().sub, cx)),
                     );
             }
             for (i, layer) in layers.iter().enumerate() {
@@ -714,7 +757,7 @@ impl Axon {
                     hit(format!("layer-{i}"))
                         .child(label(
                             format!("{}  {}", fmt(&layer["name"]), fmt(&layer["type"])),
-                            BLUE,
+                            palette().blue,
                         ))
                         .child(fmt(&layer["params"]))
                         .on_click(cx.listener(move |s, _, _, cx| {
@@ -730,7 +773,8 @@ impl Axon {
                         }
                     }
                     if layer["missing_grad"] == true {
-                        area = area.child(label("No weight gradient currently stored", GOLD))
+                        area =
+                            area.child(label("No weight gradient currently stored", palette().gold))
                     }
                     for key in [
                         "output",
@@ -753,7 +797,7 @@ impl Axon {
             }
         } else {
             if o.get("preview").is_some() {
-                area = area.child(label(fmt(&o["preview"]), TEXT))
+                area = area.child(label(fmt(&o["preview"]), palette().text))
             }
             if o["grad"] == true || l.grad {
                 area = area.child(
@@ -764,7 +808,7 @@ impl Axon {
                             } else {
                                 "Show gradient"
                             },
-                            PURPLE,
+                            palette().purple,
                         ))
                         .on_click(cx.listener(|s, _, _, cx| {
                             let l = &mut s.current().lens;
@@ -780,7 +824,7 @@ impl Axon {
                     let dim = axis.as_u64().unwrap() as usize;
                     let value = o["indices"][pos].as_u64().unwrap_or(0);
                     let mut r = row()
-                        .child(label(format!("Axis {dim}   [{value}]"), SUB))
+                        .child(label(format!("Axis {dim}   [{value}]"), palette().sub))
                         .child(div().flex_1());
                     for (j, button) in ["−", "+", "Swap ↕"].iter().enumerate() {
                         r = r.child(hit(format!("axis-{pos}-{j}")).child(*button).on_click(
@@ -835,7 +879,7 @@ impl Axon {
                                 fmt(&v["op"]),
                                 v["name"].as_str().unwrap_or_default()
                             ),
-                            PURPLE,
+                            palette().purple,
                         ))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.current().lens.graph_node = i;
@@ -856,10 +900,10 @@ impl Axon {
                 area = area.child(
                     label(
                         format!("#{}   {}", l.graph_node + 1, fmt(&current["op"])),
-                        TEXT,
+                        palette().text,
                     )
                     .p_2()
-                    .bg(rgb(BORDER)),
+                    .bg(rgb(palette().border)),
                 );
                 for k in ["shape", "name", "grad"] {
                     if current.get(k).is_some() {
@@ -888,7 +932,7 @@ impl Axon {
                         fmt(&p["mean"]),
                         fmt(&p["std"])
                     ),
-                    CYAN,
+                    palette().cyan,
                 ))
             }
         }
@@ -898,17 +942,17 @@ impl Axon {
         let l = &self.tab().lens;
         let mut area = col().gap_1();
         let Some(e) = l.trace.get(l.step) else {
-            return area.child(label("Visualize one code cell to record PyTorch operations. Recording is bounded by the configured limits.",SUB)).child(button("Visualize","workflow","Visualize selected",CYAN,cx));
+            return area.child(label("Visualize one code cell to record PyTorch operations. Recording is bounded by the configured limits.",palette().sub)).child(button("Visualize","workflow","Visualize selected",palette().cyan,cx));
         };
         area = area.child(self.timeline(cx)).child(button(
             "Search graph",
             "search",
             "Find operation",
-            SUB,
+            palette().sub,
             cx,
         ));
         if !l.notice.is_empty() {
-            area = area.child(label(l.notice.clone(), GOLD))
+            area = area.child(label(l.notice.clone(), palette().gold))
         }
         let op = lines(&e["op"]);
         let phase = lines(&e["phase"]);
@@ -920,14 +964,14 @@ impl Axon {
                 )
                 .text_size(px(15.)),
             )
-            .child(label(formula(&op), SUB));
+            .child(label(formula(&op), palette().sub));
         if l.page == 2 {
             area = area
                 .child(button(
                     "Export graph",
                     "download",
                     "Export local graph",
-                    SUB,
+                    palette().sub,
                     cx,
                 ))
                 .child(heading("INPUT DEPENDENCIES"));
@@ -947,9 +991,9 @@ impl Axon {
             area = area.child(
                 label(
                     format!("→  #{}  {op}  {}", l.step + 1, fmt(&e["output"]["shape"])),
-                    TEXT,
+                    palette().text,
                 )
-                .bg(rgb(BORDER))
+                .bg(rgb(palette().border))
                 .p_2(),
             );
             for (i, v) in l.trace.iter().enumerate().filter(|(_, v)| {
@@ -997,7 +1041,7 @@ impl Axon {
         if op == "mm"
             && let Some(dot) = dot_product(e)
         {
-            area = area.child(label(dot, BLUE))
+            area = area.child(label(dot, palette().blue))
         }
         if let Some(old) = l.previous.get(l.step)
             && old["op"] == e["op"]
@@ -1015,7 +1059,14 @@ impl Axon {
             for (i, (name, _)) in sources.iter().enumerate() {
                 opts = opts.child(
                     hit(format!("operand-{i}"))
-                        .child(label(name.clone(), if i == selected { CYAN } else { SUB }))
+                        .child(label(
+                            name.clone(),
+                            if i == selected {
+                                palette().cyan
+                            } else {
+                                palette().sub
+                            },
+                        ))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.current().lens.operand = i;
                             cx.notify()
@@ -1031,10 +1082,13 @@ impl Axon {
         let mut area = col().gap_2().child(heading("RECORDED LOSS"));
         if let Some(last) = l.losses.last() {
             area = area
-                .child(label(format!("{last:.6}"), GREEN).text_size(px(21.)))
+                .child(label(format!("{last:.6}"), palette().green).text_size(px(21.)))
                 .child(show_svg(chart(&json!({"values":l.losses}), 1, 0), 104.))
         } else {
-            area = area.child(label("Record steps with a scalar tensor named loss.", SUB))
+            area = area.child(label(
+                "Record steps with a scalar tensor named loss.",
+                palette().sub,
+            ))
         }
         for (i, e) in l.trace.iter().enumerate() {
             let o = &e["output"];
@@ -1060,7 +1114,7 @@ impl Axon {
             if let Some(reason) = warning {
                 area = area.child(label(
                     format!("#{} {} · {reason}", i + 1, fmt(&e["op"])),
-                    GOLD,
+                    palette().gold,
                 ))
             }
             if matches!(e["phase"].as_str(), Some("layer" | "update")) {
@@ -1075,7 +1129,7 @@ impl Axon {
         }
         area.child(label(
             "Threshold warnings are heuristics. Statistics may use sampled values.",
-            SUB,
+            palette().sub,
         ))
     }
     pub fn panel(&self, cx: &Context<Self>) -> AnyElement {
@@ -1084,7 +1138,11 @@ impl Axon {
         for (i, name) in ["Inspect", "Flow", "Graph", "Metrics"].iter().enumerate() {
             tabs = tabs.child(
                 hit(format!("lens-{i}"))
-                    .text_color(rgb(if page == i { CYAN } else { SUB }))
+                    .text_color(rgb(if page == i {
+                        palette().cyan
+                    } else {
+                        palette().sub
+                    }))
                     .child(*name)
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.current().lens.page = i;
@@ -1101,16 +1159,18 @@ impl Axon {
             .flex_none()
             .h_full()
             .w(px(self.settings.right))
-            .bg(rgb(SIDE))
+            .rounded(px(13.))
+            .overflow_hidden()
+            .bg(rgb(palette().side))
             .p_3()
             .gap_2()
             .text_size(px(12.))
             .child(
                 row()
-                    .child(icon("brain-circuit", CYAN))
-                    .child("NEURAL LENS")
+                    .child(icon("brain-circuit", palette().cyan))
+                    .child("Neural Lens")
                     .child(div().flex_1())
-                    .child(button("Lens", "x", "", SUB, cx)),
+                    .child(button("Lens", "x", "", palette().sub, cx)),
             )
             .child(tabs)
             .child(

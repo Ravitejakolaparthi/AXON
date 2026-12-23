@@ -10,6 +10,9 @@ See [README](README.md) for Linux dependencies, environment selection, commands,
 
 ## Delivered
 
+- Rounded cells, inset panels, a searchable settings dialog, Tokyo Night, One Dark Pro, Nord, 19 editable syntax colors and four bundled JetBrains Mono faces.
+- Native Alacritty terminal sessions, configurable shell executable, tabs, split panes, panel resizing, zoom, selection, scrollback, search, copy and paste. See the [terminal shortcuts](README.md#integrated-terminal).
+
 - Native Rust and GPUI Kit shell, multiple tabs, local file navigation, section outline, command palette, keyboard modes, draggable cell headers, resize handles, Zen, TOML configuration, session paths and collapse state.
 - Notebook v4 JSON preservation, stable cell keys, atomic replacement, debounced autosave, recovery copies, external change checks, undo of structural edits, range selection, split, merge, copy, paste, conversion, search, replace, folding, script export and stripped copies.
 - Virtual cells, Tree-sitter Python editor, Markdown, inline and display equations including basic matrices, interactive minimap and explicit Jedi and Ruff requests across cells.
@@ -26,31 +29,34 @@ Tested on Arch Linux with the Ryzen 5 5500U, Rust 1.100.1, GPUI 0.3.0 via gpui-k
 | --- | --- |
 | Setup, Cargo lock and optimized build | Passed. Release binary in target/release |
 | Cargo fmt, check, Clippy with warnings denied | Passed, including test-only code for Clippy |
-| Rust tests | 8 passed. Round trips, nested sections, malformed and large input, concurrent destination protection, display updates, ANSI, SVG restrictions, replay and PNG export |
+| Rust tests | 11 passed. Keyboard sequences, RGB overrides and a real PTY test covering resize, history search, alternate screen and exit. Round trips, nested sections, malformed and large input, concurrent destination protection, display updates, ANSI, SVG restrictions, replay and PNG export |
 | Ruff format, Ruff check, ty 1.5.0, pytest | Runtime source type checks passed. 16 Python tests passed including real kernel subprocesses |
 | Manual Makemore and BatchNorm | Matched plain loss, gradients, parameters and RNG state. Five actual manual writes captured. Weak-reference cleanup checked |
 | Modules and optimizers | Sequential layer observations, non-leaf hooks, shared and disconnected parameters, SGD momentum, Adam and AdamW verified against reference updates |
 | Kernel lifecycle | Variables persisted, input succeeded, sleep interrupted, restart cleared variables, forced kernel death was detected and a fresh execution succeeded |
 | Desktop smoke | Passed on X11 and Wayland. GPUI opened the palette, typed 42, executed it, recorded Makemore, stepped stored data, inspected W1.grad, ran Matplotlib, saved and reopened a temporary file. Python nbformat validated it. Jupyter Server 2.21.3 reopened the three cells, the result 42 and the PNG through FileContentsManager. The kernel PID disappeared after disconnect |
+| Terminal smoke | A native window started Fish, executed pwd, split the terminal, ran Python and ls, checked the resized grid, searched, expanded, hid, reopened and closed sessions. Theme, syntax and font settings persisted in a temporary profile. |
 | Visual review | X11 captures showed real syntax colours, native Markdown, matrix and fraction rendering, dependency rows, sampled previews, gradient heatmap and inline Matplotlib output |
 | Packaging | Desktop entry validated, user-prefix staging tested. The Linux bundle launched a sample notebook with a separately provisioned runtime. The binary extracted from the Arch package opened the MLP example. The archive executable matched the release build byte for byte. makepkg succeeded with AXON_PREBUILT=1 using the project release binary. The independent Arch-flag rebuild was interrupted to reuse the completed release build |
 
-## Measurements
+## Release measurements
 
-`scripts/profile.py` generated simple two-line code cells, started the release build under Wayland and sampled only the AXON process. The measurements below are from one run after the editor-cache change, with warm filesystem caches. Time starts at entry to main and ends at GPUI's first frame callback. This is not a cold machine boot or a display presentation timestamp. Idle CPU was sampled for four seconds after three seconds of startup time.
+`scripts/profile.py` generated simple two-line code cells, started the release build under Wayland and sampled only the AXON process. The measurements below are from one run with the redesigned interface, warm filesystem caches and the terminal closed. Time starts at entry to main and ends at GPUI's first frame callback. This is not a cold machine boot or a display presentation timestamp. Idle CPU was sampled for four seconds after three seconds of startup time.
 
 | Cells | First frame callback | Idle RSS, decimal MB | Idle CPU | Children |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 310 ms | 138.9 | 0.0% | 0 |
-| 1,200 | 418 ms | 144.8 | 0.2% | 0 |
+| 1 | 228 ms | 141.5 | 0.0% | 0 |
+| 1,200 | 296 ms | 146.5 | 1.5% | 0 |
 
-The synthetic scroll advanced 60 logical pixels per callback for 120 callbacks. It took 2.944 seconds to reach item 67, approximately 40.8 callbacks/s. The earlier run took 3.657 seconds. The final sample retained 48 untouched editors. This misses the 60 FPS target. No compositor presentation measurements were taken. A separate debug parser fixture with 1,200 cells and a 1 MB stream parsed in 29 ms in an early run.
+The synthetic scroll advanced 60 logical pixels per callback for 120 callbacks. It took 3.101 seconds to reach item 63, approximately 38.7 callbacks/s. The previous interface measured 40.8 callbacks/s in one run. The cell heights differ between builds. The final sample retained 48 untouched editors. This misses the 60 FPS target. No compositor presentation measurements were taken. A separate debug parser fixture with 1,200 cells and a 1 MB stream parsed in 29 ms in an early run.
 
 ## Partial features and engineering risks
 
+- The terminal covers interactive local shells. Extension-driven shell integration, remote session restoration, automatic command navigation, clickable links and comprehensive IME support are outstanding. Keyboard support targets common VT sequences. SGR mouse tracking covers left-button events and scrolling. The PTY supports alternate screens, but broad compatibility with full-screen programs remains untested. Font overrides should use a monospace family. Zoom and split proportions are session-local.
+
 - The file browser lists one directory at a time. Some startup reads, directory scans, small exports, image decoding and session writes still occur on the foreground thread. Notebook JSON and saved MIME bundles are materialized in memory. Edited editors and up to 64 structural checkpoints can consume additional memory. There has been no long-session leak or power-loss test.
 - Only Python kernels are supported. Discovery extracts executable paths. Full kernelspec options, widget comms, late out-of-band output, complex interactive displays and nonlocal kernels are unsupported. New cell output capture stops at 32 MiB of JSON or 4,096 messages and inserts a notice. Existing outputs are preserved. HTML becomes inert text, SVG accepts only a restricted shape subset, external Markdown images are blocked, and MathText covers a subset of LaTeX.
-- The editor uses the GPUI Kit engine. Language requests are on demand with Jedi and Ruff in the bridge environment. There is no persistent Pyright connection or automatic hover. Definition and diagnostic jumps primarily target cells. Static dependencies are approximate and stale flags conservatively include later executed cells. Heading sections use the first heading at the start of a Markdown cell. Minimap colours are line heuristics. Panel sizes and theme options are limited.
+- The editor uses the GPUI Kit engine. Language requests are on demand with Jedi and Ruff in the bridge environment. There is no persistent Pyright connection or automatic hover. Definition and diagnostic jumps primarily target cells. Static dependencies are approximate and stale flags conservatively include later executed cells. Heading sections use the first heading at the start of a Markdown cell. Minimap colours are line heuristics. Panel placement remains fixed. The three presets use dark palettes.
 - Tensor previews are bounded. A live matrix page is at most 32 × 32. A recorded matrix preview can be a packed sequence of deterministic samples, so its preview positions need not be original tensor indices. Complex statistics use magnitude. Sparse, quantized and unsupported inputs may provide metadata only. GPU transfers, mixed precision and nonstandard tensor subclasses have not been validated. Pinning compares summaries. Full 3D stacks, feature-map mosaics and arbitrary colour normalization remain open.
 - The recorder uses eager ATen dispatch and depends on PyTorch internals. It captures a prefix limited by a configurable operation count and estimated snapshot budget. The default is 384 events and 256 MiB per recording. A previous recording can coexist with the latest one. The estimate is not a process RSS cap. Sampling and Python dispatch can substantially slow training. Use one short step. A stop in recording does not interrupt training. Module hooks and optimizer context require objects to exist before the recorded cell. Some aliases, fused operations, writes, scalar operands and multi-output edges may be absent. Updates identify observed writes to trainable leaves with gradients. Multiple writes can belong to a single optimizer step. Update ratios can use samples and timings measure host calls.
 - The diagram shows bounded dense weights, and graph navigation follows nearby captured edges. The exported dependency diagram includes a window around the selected operation. Full graph layout, source maps, smooth animated neuron and derivative lessons, breakpoints, selective iteration capture, named run comparison, persistent training diagnostics and comprehensive anomaly detection remain incomplete.

@@ -4,6 +4,13 @@ use std::sync::Arc;
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(default)]
 pub struct Settings {
+    pub theme: String,
+    pub font_family: String,
+    pub cell_radius: f32,
+    pub syntax: HashMap<String, String>,
+    pub shell: String,
+    pub terminal_height: f32,
+    pub scrollback: usize,
     pub font_size: f32,
     pub line_height: f32,
     pub autosave_ms: u64,
@@ -23,6 +30,13 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            theme: theme::THEMES[0].into(),
+            font_family: theme::FONT.into(),
+            cell_radius: 12.,
+            syntax: HashMap::new(),
+            shell: String::new(),
+            terminal_height: 264.,
+            scrollback: 10000,
             font_size: 14.,
             line_height: 1.5,
             autosave_ms: 1800,
@@ -52,10 +66,22 @@ impl Settings {
     pub fn load() -> Self {
         let p = home().join("settings.toml");
         if let Ok(s) = fs::read_to_string(&p) {
-            return toml::from_str(&s).unwrap_or_else(|e| {
+            let mut settings: Self = toml::from_str(&s).unwrap_or_else(|e| {
                 eprintln!("{e}");
                 Self::default()
             });
+            fn bounded(value: f32, min: f32, max: f32, default: f32) -> f32 {
+                if value.is_finite() {
+                    value.clamp(min, max)
+                } else {
+                    default
+                }
+            }
+            settings.font_size = bounded(settings.font_size, 9., 32., 14.);
+            settings.cell_radius = bounded(settings.cell_radius, 0., 24., 12.);
+            settings.terminal_height = bounded(settings.terminal_height, 115., 1200., 264.);
+            settings.line_height = bounded(settings.line_height, 1., 3., 1.5);
+            return settings;
         }
         let cfg = Self::default();
         let _ = fs::create_dir_all(home());

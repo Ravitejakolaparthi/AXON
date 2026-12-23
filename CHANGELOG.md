@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.1.0 · local development release
+## 0.1.0 · second local build
+
+- Redesigned the editor with rounded cells, separate workspace panels, compact controls and a searchable settings dialog.
+- Added Tokyo Night, One Dark Pro and Nord, custom token colors, and embedded JetBrains Mono.
+- Added a native interactive terminal with separate shells, split panes, scrollback, search and keyboard controls.
+
+## 0.1.0 · initial local development release
 
 - Added the GPUI notebook editor, document engine, virtualized list, file navigation, Markdown, MathText, language tools and recovery.
 - Added per-tab Jupyter kernels and native output rendering.

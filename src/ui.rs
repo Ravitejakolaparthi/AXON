@@ -1,17 +1,5 @@
 use super::*;
-pub const BG: u32 = 0x0d0f14;
-pub const SIDE: u32 = 0x0b0d12;
-pub const PAPER: u32 = 0x101218;
-pub const RAISED: u32 = 0x171a22;
-pub const BORDER: u32 = 0x252936;
-pub const TEXT: u32 = 0xe6eaf0;
-pub const SUB: u32 = 0x929bad;
-pub const BLUE: u32 = 0x8b9cff;
-pub const GREEN: u32 = 0x5dd6a0;
-pub const RED: u32 = 0xf07178;
-pub const GOLD: u32 = 0xe9b872;
-pub const CYAN: u32 = 0x56c8d8;
-pub const PURPLE: u32 = 0xc792ea;
+pub use theme::palette;
 pub fn row() -> Div {
     div().flex().flex_row().items_center().gap_1()
 }
@@ -31,11 +19,11 @@ pub fn label(text: impl Into<SharedString>, color: u32) -> Div {
 pub fn hit(id: impl Into<SharedString>) -> Stateful<Div> {
     row()
         .id(id.into())
-        .rounded(px(4.))
+        .rounded(px(7.))
         .px_2()
         .py_1()
         .cursor_pointer()
-        .hover(|d| d.bg(rgb(BORDER)).text_color(rgb(TEXT)))
+        .hover(|d| d.bg(rgb(palette().border)).text_color(rgb(palette().text)))
 }
 pub fn button(
     cmd: &'static str,
@@ -61,7 +49,10 @@ pub fn button(
 struct CellDrag(usize, String);
 impl Render for CellDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        label("Move cell", TEXT).bg(rgb(BORDER)).p_2().rounded_sm()
+        label("Move cell", palette().text)
+            .bg(rgb(palette().border))
+            .p_2()
+            .rounded_sm()
     }
 }
 pub struct Miniature {
@@ -78,11 +69,11 @@ impl Axon {
         let active = i == t.current;
         let running = t.running == k;
         let border = if running {
-            GOLD
+            palette().gold
         } else if selected {
-            self.settings.primary
+            palette().accent
         } else {
-            BORDER
+            palette().border
         };
         let count = if running {
             "•".to_owned()
@@ -94,13 +85,16 @@ impl Axon {
         let folded = t.folds.input.contains(&k);
         let hide = t.folds.output.contains(&k);
         let mut head = row()
-            .h(px(28.))
-            .px_1()
+            .h(px(33.))
+            .px_2()
+            .gap_1()
             .text_size(px(11.))
-            .text_color(rgb(SUB));
+            .text_color(rgb(palette().sub));
         let btn = |cmd: &'static str, name: &str, title: &str, color| {
             hit(format!("{cmd}-{i}"))
                 .px_1()
+                .rounded(px(6.))
+                .tooltip(move |w, cx| component::tooltip::Tooltip::new(cmd).build(w, cx))
                 .text_color(rgb(color))
                 .when(!name.is_empty(), |d| d.child(icon(name, color)))
                 .child(title.to_owned())
@@ -125,34 +119,41 @@ impl Axon {
                     "chevron-down"
                 },
                 "",
-                PURPLE,
+                palette().purple,
             ))
         }
         if code {
-            head = head
-                .child(btn("Run", "play", "", if selected { GREEN } else { SUB }))
-                .child(format!("[{count}]"))
+            head = head.child(btn("Run", "play", "", palette().green)).child(
+                label(format!("[{count}]"), palette().sub)
+                    .font_family(self.settings.font_family.clone()),
+            )
         } else {
             head = head.child(label(
                 if c.kind() == "markdown" {
-                    "MARKDOWN"
+                    "Markdown"
                 } else {
-                    "RAW"
+                    "Raw"
                 },
-                PURPLE,
+                palette().purple,
             ))
         }
         if let Some(d) = t.times.get(&k) {
-            head = head.child(label(format!("  {d:.2}s"), GREEN))
+            head = head.child(label(format!("  {d:.2}s"), palette().green))
         }
         if t.stale.contains(&k) {
-            head = head.child(label("  stale?", GOLD))
+            head = head.child(label("  stale?", palette().gold))
         }
         head = head.child(
             div()
                 .id(("grip", i))
                 .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
                 .flex_1()
+                .when(active, |g| {
+                    g.child(icon("grip-horizontal", palette().comment))
+                })
                 .cursor_move()
                 .on_drag(CellDrag(t.id, k.clone()), |value, _, _, cx| {
                     cx.new(|_| value.clone())
@@ -160,25 +161,25 @@ impl Axon {
         );
         if active {
             head = head
-                .child(btn("Move up", "arrow-up", "", SUB))
-                .child(btn("Move down", "arrow-down", "", SUB))
-                .child(btn("Duplicate", "copy", "", SUB))
-                .child(btn("Insert below", "plus", "", SUB))
-                .child(btn("Delete", "trash", "", SUB));
+                .child(btn("Move up", "arrow-up", "", palette().sub))
+                .child(btn("Move down", "arrow-down", "", palette().sub))
+                .child(btn("Duplicate", "copy", "", palette().sub))
+                .child(btn("Insert below", "plus", "", palette().sub))
+                .child(btn("Delete", "trash", "", palette().sub));
         }
         if !c.outputs().is_empty() {
             head = head.child(btn(
                 "Fold output",
                 if hide { "eye-off" } else { "eye" },
                 "Output",
-                SUB,
+                palette().sub,
             ))
         }
         head = head.child(btn(
             "Fold input",
             if folded { "chevron-down" } else { "chevron-up" },
             "",
-            SUB,
+            palette().sub,
         ));
         let mut card = col()
             .id(format!("cell-{i}"))
@@ -199,10 +200,11 @@ impl Axon {
                 }
             }))
             .w_full()
-            .border_l_2()
+            .border_1()
             .border_color(rgb(border))
-            .bg(rgb(if selected { PAPER } else { BG }))
-            .px_2()
+            .rounded(px(self.settings.cell_radius.clamp(0., 24.)))
+            .overflow_hidden()
+            .bg(rgb(palette().paper))
             .pb_2()
             .on_mouse_down(
                 MouseButton::Left,
@@ -230,15 +232,19 @@ impl Axon {
             )
             .child(head);
         if folded {
-            card = card.child(label(
-                format!("  …   {} lines", c.source().lines().count()),
-                SUB,
-            ));
+            card = card.child(
+                label(
+                    format!("…   {} lines", c.source().lines().count()),
+                    palette().sub,
+                )
+                .px_3(),
+            );
         } else if c.kind() == "markdown" && !(active && t.editing) {
             card = card.child(
                 div()
                     .id(format!("md{i}"))
-                    .px_3()
+                    .px_5()
+                    .pb_2()
                     .text_size(px(15.))
                     .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
                         s.current().current = i;
@@ -254,19 +260,50 @@ impl Axon {
                 px(lines as f32 * self.settings.font_size * self.settings.line_height + 16.);
             let e = self.ensure_editor(i, w, cx).unwrap();
             card = card.child(
-                Editor::new(&e)
-                    .appearance(false)
-                    .bordered(false)
-                    .text_size(px(self.settings.font_size))
-                    .h(height),
+                div().px_2().child(
+                    Editor::new(&e)
+                        .appearance(false)
+                        .bordered(false)
+                        .text_size(px(self.settings.font_size))
+                        .h(height),
+                ),
             );
         }
         if !hide && !c.outputs().is_empty() {
             card = card.child(self.outputs(&c, i, cx))
         }
-        div().w_full().px_4().pt_3().child(card).into_any_element()
+        let last = self.tab().visible.last() == Some(&i);
+        let mut row_item = col()
+            .w_full()
+            .items_center()
+            .px_4()
+            .pt(px(if i == 0 { 18. } else { 13. }))
+            .child(div().w_full().max_w(px(910.)).child(card));
+        if last {
+            row_item = row_item.child(
+                row()
+                    .pt_3()
+                    .pb_5()
+                    .gap_2()
+                    .child(
+                        button("Insert below", "plus", "Code", palette().sub, cx).on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |s, _, _, _| s.current().current = i),
+                        ),
+                    )
+                    .child(
+                        button("Add Markdown", "text-cursor", "Markdown", palette().sub, cx)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |s, _, _, _| s.current().current = i),
+                            ),
+                    ),
+            );
+        }
+        row_item.into_any_element()
     }
     fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
+        let p = palette();
         let t = self.tab();
         let section = [
             "",
@@ -286,18 +323,22 @@ impl Axon {
             .px_3()
             .py_2()
             .text_size(px(11.))
-            .text_color(rgb(SUB))
+            .text_color(rgb(palette().sub))
+            .font_weight(FontWeight::SEMIBOLD)
             .child(section)
             .child(div().flex_1());
         match self.side {
             1 => {
                 head = head
-                    .child(button("New", "file-plus", "", SUB, cx))
-                    .child(button("Recent", "clock", "", SUB, cx));
+                    .child(button("New", "file-plus", "", palette().sub, cx))
+                    .child(button("Recent", "clock", "", palette().sub, cx));
                 let parent = self.dir.parent().unwrap_or(&self.dir).to_owned();
                 area = area.child(
                     hit("parent")
-                        .child(icon("folder-up", SUB))
+                        .gap_2()
+                        .h(px(31.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(icon("folder-up", p.gold))
                         .child(
                             self.dir
                                 .file_name()
@@ -315,11 +356,22 @@ impl Axon {
                     let folder = p.extension().is_none_or(|e| e != "ipynb");
                     area = area.child(
                         hit(format!("path-{i}"))
-                            .when(t.path.as_ref() == Some(&p), |d| d.bg(rgb(BORDER)))
+                            .pl_4()
+                            .gap_2()
+                            .h(px(31.))
+                            .flex_none()
+                            .when(t.path.as_ref() == Some(&p), |d| {
+                                d.bg(rgb(palette().selected))
+                                    .text_color(rgb(palette().accent))
+                            })
                             .overflow_hidden()
                             .child(icon(
                                 if folder { "folder" } else { "notebook" },
-                                if folder { SUB } else { BLUE },
+                                if folder {
+                                    palette().gold
+                                } else {
+                                    palette().blue
+                                },
                             ))
                             .child(
                                 div().truncate().child(
@@ -342,7 +394,7 @@ impl Axon {
                         area = area.child(
                             hit(format!("head-{i}"))
                                 .pl(px(depth as f32 * 9.))
-                                .child(label(format!("H{depth}"), PURPLE))
+                                .child(label(format!("H{depth}"), palette().purple))
                                 .child(name)
                                 .on_click(cx.listener(move |s, _, _, cx| {
                                     s.current().jump(i);
@@ -354,11 +406,17 @@ impl Axon {
             }
             3 => {
                 head = head
-                    .child(button("Sort variables", "arrow-down-up", "", SUB, cx))
-                    .child(button("Search variables", "search", "", SUB, cx))
-                    .child(button("Variables", "refresh-cw", "", SUB, cx));
+                    .child(button(
+                        "Sort variables",
+                        "arrow-down-up",
+                        "",
+                        palette().sub,
+                        cx,
+                    ))
+                    .child(button("Search variables", "search", "", palette().sub, cx))
+                    .child(button("Variables", "refresh-cw", "", palette().sub, cx));
                 if t.lens.vars.is_empty() {
-                    area = area.child(label("Run a cell to explore its variables.", SUB))
+                    area = area.child(label("Run a cell to explore its variables.", palette().sub))
                 }
                 let mut variables = t.lens.vars.iter().enumerate().collect::<Vec<_>>();
                 match t.lens.sort {
@@ -395,13 +453,15 @@ impl Axon {
                                     .overflow_hidden()
                                     .child(
                                         row()
-                                            .child(label(name.clone(), CYAN))
-                                            .child(label(kind.to_string(), SUB))
+                                            .child(label(name.clone(), palette().cyan))
+                                            .child(label(kind.to_string(), palette().sub))
                                             .when(v["grad"] == true, |r| {
-                                                r.child(label("∇", PURPLE))
+                                                r.child(label("∇", palette().purple))
                                             }),
                                     )
-                                    .child(label(detail, SUB).text_size(px(11.)).truncate()),
+                                    .child(
+                                        label(detail, palette().sub).text_size(px(11.)).truncate(),
+                                    ),
                             )
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 s.current().lens.grad = false;
@@ -415,7 +475,7 @@ impl Axon {
                     let idx = issue["index"].as_u64().unwrap_or(0) as usize;
                     area = area.child(
                         hit(format!("issue-{i}"))
-                            .child(label(lines(&issue["label"]), GOLD))
+                            .child(label(lines(&issue["label"]), palette().gold))
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 s.current().jump(idx);
                                 cx.notify()
@@ -425,7 +485,7 @@ impl Axon {
             }
             _ => {
                 for entry in &t.history {
-                    area = area.child(label(entry.clone(), SUB))
+                    area = area.child(label(entry.clone(), palette().sub))
                 }
             }
         }
@@ -433,7 +493,9 @@ impl Axon {
             .h_full()
             .flex_none()
             .w(px(self.settings.left))
-            .bg(rgb(SIDE))
+            .rounded(px(13.))
+            .overflow_hidden()
+            .bg(rgb(palette().side))
             .child(head)
             .child(area)
             .into_any_element()
@@ -450,16 +512,16 @@ impl Axon {
                 let c = &t.book.cells[i];
                 let code = c.kind() == "code";
                 let status = if t.running == c.key {
-                    GOLD
+                    palette().gold
                 } else if c.outputs().iter().any(|v| v["output_type"] == "error") {
-                    RED
+                    palette().red
                 } else if c.data["execution_count"].is_number() {
-                    GREEN
+                    palette().green
                 } else {
-                    SUB
+                    palette().sub
                 };
                 let lines = if t.folds.input.contains(&c.key) {
-                    Arc::new(vec![(4, SUB)])
+                    Arc::new(vec![(4, palette().sub)])
                 } else if let Some(entry) = cache.get(&c.key)
                     && entry.source.as_ptr() == Arc::as_ptr(&c.data)
                 {
@@ -473,15 +535,15 @@ impl Axon {
                                 (
                                     s.len().clamp(2, 48),
                                     if !code {
-                                        PURPLE
+                                        palette().purple
                                     } else if s.trim().starts_with('#') {
-                                        SUB
+                                        palette().sub
                                     } else if s.contains("import") || s.contains("def ") {
-                                        BLUE
+                                        palette().blue
                                     } else if s.contains('=') {
-                                        CYAN
+                                        palette().cyan
                                     } else {
-                                        0x697594
+                                        palette().comment
                                     },
                                 )
                             })
@@ -539,7 +601,9 @@ impl Axon {
             .h_full()
             .flex_none()
             .cursor_pointer()
-            .bg(rgb(SIDE))
+            .bg(rgb(palette().side))
+            .border_l_1()
+            .border_color(rgb(palette().border))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, e: &MouseDownEvent, _, cx| go(s, e.position.y, cx)),
@@ -568,21 +632,25 @@ impl Axon {
                             bounds.origin + point(px(0.), step * top as f32),
                             size(width, (step * (end - top).max(1) as f32).max(px(3.))),
                         );
-                        w.paint_quad(fill(rect, rgb(0x141823)));
+                        w.paint_quad(fill(rect, rgb(palette().paper)));
                         w.paint_quad(fill(
                             Bounds::new(rect.origin, size(width, px(1.))),
-                            rgb(0x414965),
+                            rgb(palette().border),
                         ));
                         w.paint_quad(fill(
                             Bounds::new(
                                 point(rect.origin.x, rect.bottom() - px(1.)),
                                 size(width, px(1.)),
                             ),
-                            rgb(0x414965),
+                            rgb(palette().border),
                         ));
                         let stride = (n / 350).max(1);
                         for (j, (lines, status, output, active)) in data.iter().enumerate() {
-                            if j % stride != 0 && !*active && *status != RED && *status != GOLD {
+                            if j % stride != 0
+                                && !*active
+                                && *status != palette().red
+                                && *status != palette().gold
+                            {
                                 continue;
                             }
                             let p = bounds.origin + point(px(0.), step * j as f32);
@@ -594,7 +662,7 @@ impl Axon {
                                     ))
                                 };
                             if *active {
-                                paint(0., px(0.), width, step.min(px(45.)), 0x252e47)
+                                paint(0., px(0.), width, step.min(px(45.)), palette().selected)
                             }
                             paint(0., px(0.), px(2.), step.min(px(34.)), *status);
                             if step <= px(3.)
@@ -627,7 +695,7 @@ impl Axon {
                                     step.min(px(35.)) - px(3.),
                                     width * 0.6,
                                     px(2.),
-                                    0x394252,
+                                    palette().comment,
                                 )
                             }
                         }
@@ -640,12 +708,12 @@ impl Axon {
     fn resize(&self, side: usize) -> Stateful<Div> {
         div()
             .id(("resize", side))
-            .w(px(4.))
+            .w(px(7.))
             .h_full()
             .flex_none()
             .cursor_col_resize()
-            .bg(rgb(SIDE))
-            .hover(|s| s.bg(rgb(BLUE)))
+            .bg(rgb(palette().bg))
+            .hover(|s| s.bg(rgb(palette().blue)))
     }
 }
 impl Render for Axon {
@@ -669,6 +737,24 @@ impl Render for Axon {
         }
         let t = self.tab();
         let current = t.current;
+        let p = palette();
+        let width = f32::from(w.viewport_size().width);
+        let show_side = !self.zen
+            && self.side != 0
+            && (!self.right || width > self.settings.left + self.settings.right + 490.);
+        let available = width
+            - if show_side {
+                self.settings.left + 7.
+            } else {
+                0.
+            }
+            - if self.right && !self.zen {
+                self.settings.right + 7.
+            } else {
+                0.
+            }
+            - 64.;
+        let compact = available < 710.;
         let mut tabs = row()
             .id("tabs")
             .flex_1()
@@ -679,13 +765,15 @@ impl Render for Axon {
             tabs = tabs.child(
                 hit(format!("tab-{j}"))
                     .flex_none()
-                    .h_full()
-                    .px_3()
-                    .rounded_none()
-                    .border_b_2()
-                    .border_color(rgb(if j == self.active { BLUE } else { SIDE }))
-                    .when(j == self.active, |d| d.bg(rgb(RAISED)))
-                    .child(icon("notebook", BLUE))
+                    .h(px(31.))
+                    .gap_2()
+                    .px_2()
+                    .rounded(px(8.))
+                    .text_color(rgb(p.sub))
+                    .when(j == self.active, |d| {
+                        d.bg(rgb(p.selected)).text_color(rgb(p.text))
+                    })
+                    .child(icon("notebook", palette().blue))
                     .child(format!(
                         "{}{}",
                         tab.title(),
@@ -694,7 +782,7 @@ impl Render for Axon {
                     .child(
                         hit(format!("close-{j}"))
                             .px_1()
-                            .child(icon("x", SUB))
+                            .child(icon("x", palette().sub))
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 cx.stop_propagation();
                                 s.active = j;
@@ -710,74 +798,183 @@ impl Render for Axon {
             )
         }
         let top = row()
-            .h(px(40.))
+            .h(px(45.))
             .px_2()
-            .bg(rgb(SIDE))
-            .border_b_1()
-            .border_color(rgb(BORDER))
+            .gap_2()
             .flex_none()
             .child(
                 row()
-                    .px_2()
+                    .pl_2()
                     .gap_2()
-                    .child(icon("waypoints", BLUE))
-                    .child(div().font_weight(FontWeight::BOLD).child("AXON")),
+                    .flex_1()
+                    .overflow_hidden()
+                    .child(icon("waypoints", p.accent).size(px(20.)))
+                    .child(label("AXON", p.text).font_weight(FontWeight::BOLD))
+                    .when(width > 850., |r| {
+                        r.child(label(" / ", p.comment)).child(
+                            label(
+                                self.dir
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .into_owned(),
+                                p.sub,
+                            )
+                            .truncate(),
+                        )
+                    }),
             )
-            .child(button("Sidebar", "panel-left", "", SUB, cx))
+            .child(
+                button("Commands", "search", "Search commands", p.sub, cx)
+                    .px_3()
+                    .h(px(29.))
+                    .w(px((width * 0.34).clamp(190., 450.)))
+                    .gap_2()
+                    .bg(rgb(p.paper))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .child(div().flex_1())
+                    .when(width > 700., |r| {
+                        r.child(label("Ctrl Shift P", p.sub).text_size(px(11.)))
+                    }),
+            )
+            .child(
+                row()
+                    .flex_1()
+                    .justify_end()
+                    .gap_1()
+                    .child(button(
+                        "Sidebar",
+                        "panel-left",
+                        "",
+                        if show_side { p.accent } else { p.sub },
+                        cx,
+                    ))
+                    .child(button(
+                        "Terminal",
+                        "panel-bottom",
+                        "",
+                        if self.dock.visible { p.accent } else { p.sub },
+                        cx,
+                    ))
+                    .child(
+                        button(
+                            "Lens",
+                            "brain-circuit",
+                            if width > 820. { "Neural Lens" } else { "" },
+                            p.cyan,
+                            cx,
+                        )
+                        .when(self.right, |b| b.bg(rgb(p.selected))),
+                    ),
+            );
+        let filebar = row()
+            .h(px(43.))
+            .px_2()
+            .flex_none()
             .child(tabs)
-            .child(button("New", "plus", "", SUB, cx))
-            .child(button("Commands", "command", "Commands", SUB, cx))
-            .child(button("Lens", "brain-circuit", "Neural Lens", CYAN, cx));
+            .child(button("New", "plus", "", p.sub, cx))
+            .child(button("Open", "folder-open", "", p.sub, cx))
+            .child(button("Save", "save", "", p.sub, cx));
         let tools = row()
             .px_3()
-            .h(px(40.))
+            .h(px(41.))
             .flex_none()
             .border_b_1()
-            .border_color(rgb(BORDER))
-            .child(button("Open", "folder-open", "", SUB, cx))
-            .child(button("Save", "save", "", SUB, cx))
-            .child(button("Insert below", "plus", "Cell", TEXT, cx))
-            .child(button("Run", "play", "Run", GREEN, cx))
-            .child(button("Run all", "fast-forward", "Run all", SUB, cx))
-            .child(button("Interrupt", "square", "", SUB, cx))
-            .child(button("Restart", "rotate-cw", "", SUB, cx))
-            .child(button("Visualize", "workflow", "Visualize", CYAN, cx))
+            .border_color(rgb(p.border))
+            .child(
+                button("Run", "play", "Run", p.green, cx)
+                    .bg(rgba((p.green << 8) | 24))
+                    .px_3(),
+            )
+            .child(button(
+                "Run all",
+                "fast-forward",
+                if compact { "" } else { "Run all" },
+                p.text,
+                cx,
+            ))
+            .child(button(
+                "Interrupt",
+                "square",
+                "",
+                if t.inflight.is_some() { p.red } else { p.sub },
+                cx,
+            ))
+            .child(button("Restart", "rotate-cw", "", p.sub, cx))
+            .child(div().mx_1().h(px(16.)).w(px(1.)).bg(rgb(p.border)))
+            .child(button(
+                "Visualize",
+                "workflow",
+                if available < 480. { "" } else { "Visualize" },
+                p.purple,
+                cx,
+            ))
             .child(div().flex_1())
-            .child(button("Minimap", "map", "", SUB, cx))
-            .child(button("Zen", "maximize", "", SUB, cx));
-        let rail = col()
+            .child(button(
+                "Insert below",
+                "plus",
+                if compact { "" } else { "Code" },
+                p.text,
+                cx,
+            ))
+            .when(!compact, |r| {
+                r.child(button(
+                    "Add Markdown",
+                    "text-cursor",
+                    "Markdown",
+                    p.text,
+                    cx,
+                ))
+            })
+            .when(available > 470., |r| {
+                r.child(button(
+                    "Minimap",
+                    "map",
+                    "",
+                    if self.mini { p.accent } else { p.sub },
+                    cx,
+                ))
+            })
+            .child(button("Zen", "maximize", "", p.sub, cx));
+        let mut rail = col()
             .h_full()
+            .w(px(49.))
             .flex_none()
-            .py_2()
-            .gap_3()
-            .px_1()
-            .bg(rgb(SIDE))
-            .border_r_1()
-            .border_color(rgb(BORDER))
-            .child(button(
-                "Files",
-                "files",
-                "",
-                if self.side == 1 { BLUE } else { SUB },
-                cx,
-            ))
-            .child(button(
-                "Outline",
-                "list-tree",
-                "",
-                if self.side == 2 { BLUE } else { SUB },
-                cx,
-            ))
-            .child(button(
-                "Variables",
-                "boxes",
-                "",
-                if self.side == 3 { CYAN } else { SUB },
-                cx,
-            ))
-            .child(button("History", "clock", "", SUB, cx))
+            .items_center()
+            .pt_1()
+            .gap_2();
+        for (cmd, name, active) in [
+            ("Files", "files", 1),
+            ("Outline", "list-tree", 2),
+            ("Variables", "boxes", 3),
+            ("History", "clock", 4),
+        ] {
+            let on = show_side && self.side == active;
+            let color = if on { p.accent } else { p.sub };
+            rail = rail.child(
+                button(cmd, "", "", color, cx)
+                    .size(px(35.))
+                    .justify_center()
+                    .rounded(px(10.))
+                    .when(on, |b| b.bg(rgb(p.selected)))
+                    .child(icon(name, color).size(px(19.))),
+            );
+        }
+        rail = rail
             .child(div().flex_1())
-            .child(button("Settings", "settings", "", SUB, cx));
+            .child(
+                button("Terminal", "", "", p.sub, cx)
+                    .size(px(35.))
+                    .justify_center()
+                    .child(icon("square-terminal", p.sub).size(px(19.))),
+            )
+            .child(
+                button("Settings", "", "", p.sub, cx)
+                    .size(px(35.))
+                    .justify_center()
+                    .child(icon("settings", p.sub).size(px(19.))),
+            );
         let entity = cx.entity();
         let items = list(t.list.clone(), move |pos, w, cx| {
             entity.update(cx, |s, cx| {
@@ -789,9 +986,14 @@ impl Render for Axon {
             })
         })
         .size_full();
-        let mut center = col().flex_1().h_full().overflow_hidden();
+        let mut center = col()
+            .flex_1()
+            .h_full()
+            .overflow_hidden()
+            .bg(rgb(p.side))
+            .rounded(px(13.));
         if !self.zen {
-            center = center.child(tools)
+            center = center.child(filebar).child(tools)
         }
         if t.path.is_none()
             && t.book.cells.len() == 1
@@ -804,11 +1006,17 @@ impl Render for Axon {
                     .pt_4()
                     .pb_1()
                     .gap_3()
-                    .child(label("Write. Execute. Visualize. Understand.", TEXT).text_size(px(16.)))
+                    .child(
+                        label("Write. Execute. Visualize. Understand.", palette().text)
+                            .text_size(px(16.)),
+                    )
                     .child(div().flex_1())
                     .child(
-                        label("Ctrl+Enter   Run     /     Ctrl+Shift+P   Commands", SUB)
-                            .text_size(px(11.)),
+                        label(
+                            "Ctrl+Enter   Run     /     Ctrl+Shift+P   Commands",
+                            palette().sub,
+                        )
+                        .text_size(px(11.)),
                     ),
             );
         }
@@ -817,7 +1025,7 @@ impl Render for Axon {
                 "Insert below",
                 "plus",
                 "Insert first cell",
-                BLUE,
+                palette().blue,
                 cx,
             ))
         } else {
@@ -827,13 +1035,15 @@ impl Render for Axon {
                     .flex_1()
                     .min_h_0()
                     .child(div().h_full().flex_1().min_w_0().child(items))
-                    .when(self.mini && !self.zen, |r| r.child(self.minimap(cx))),
+                    .when(self.mini && !self.zen && available > 570., |r| {
+                        r.child(self.minimap(cx))
+                    }),
             )
         }
-        let mut body = row().gap_0().flex_1().min_h_0().w_full();
+        let mut body = row().gap_0().flex_1().min_h_0().w_full().pr_2();
         if !self.zen {
             body = body.child(rail);
-            if self.side != 0 {
+            if show_side {
                 body = body
                     .child(self.sidebar(cx))
                     .child(self.resize(0).on_mouse_down(
@@ -844,7 +1054,14 @@ impl Render for Axon {
                     ))
             }
         }
-        body = body.child(center);
+        let mut workspace = col().h_full().flex_1().min_w_0();
+        if !self.dock.visible || !self.dock.expanded {
+            workspace = workspace.child(div().flex_1().min_h_0().child(center));
+        }
+        if self.dock.visible {
+            workspace = workspace.child(self.terminal_panel(w, cx))
+        }
+        body = body.child(workspace);
         if self.right && !self.zen {
             body = body
                 .child(self.resize(1).on_mouse_down(
@@ -865,61 +1082,85 @@ impl Render for Axon {
                 format!("Ln {}   Col {}", p.line + 1, p.character + 1)
             })
             .unwrap_or_default();
-        let python_label = if t.python.chars().count() > 46 {
-            let suffix = t.python.chars().rev().take(43).collect::<String>();
+        let python_label = if t.python.chars().count() > 36 {
+            let suffix = t.python.chars().rev().take(33).collect::<String>();
             format!("…{}", suffix.chars().rev().collect::<String>())
         } else {
             t.python.clone()
         };
         let status = row()
-            .h(px(27.))
+            .h(px(29.))
             .flex_none()
             .px_3()
             .gap_3()
-            .bg(rgb(SIDE))
-            .border_t_1()
-            .border_color(rgb(BORDER))
+            .bg(rgb(p.bg))
             .text_size(px(11.))
-            .text_color(rgb(SUB))
+            .text_color(rgb(palette().sub))
             .child(label(
                 format!("●  {}", t.state),
                 match t.state.as_str() {
-                    "Busy" | "Starting" | "Recording" | "Inspecting" => GOLD,
-                    "Idle" => GREEN,
-                    _ => SUB,
+                    "Busy" | "Starting" | "Recording" | "Inspecting" => palette().gold,
+                    "Idle" => palette().green,
+                    _ => palette().sub,
                 },
             ))
             .child(
-                button("Python environment", "terminal", &python_label, SUB, cx)
-                    .max_w(px(330.))
-                    .overflow_hidden(),
+                button(
+                    "Python environment",
+                    "braces",
+                    &python_label,
+                    palette().sub,
+                    cx,
+                )
+                .max_w(px(330.))
+                .overflow_hidden(),
             )
             .child(self.rss.clone())
-            .child(label(self.message.clone(), GOLD).flex_1().truncate())
+            .child(
+                label(self.message.clone(), palette().gold)
+                    .flex_1()
+                    .truncate(),
+            )
             .child(cursor)
             .child(format!(
                 "Cell {} / {}",
                 (current + 1).min(t.book.cells.len()),
                 t.book.cells.len()
             ))
-            .child(label(if t.editing { "EDIT" } else { "COMMAND" }, BLUE));
+            .child(label(
+                if self.dock.visible && self.terminal_focus.is_focused(w) {
+                    "Terminal"
+                } else if t.editing {
+                    "Edit"
+                } else {
+                    "Command"
+                },
+                p.blue,
+            ));
         let mut root = col()
             .id("axon")
             .size_full()
             .relative()
             .track_focus(&self.focus)
-            .bg(rgb(BG))
-            .text_color(rgb(TEXT))
+            .bg(rgb(palette().bg))
+            .text_color(rgb(palette().text))
             .text_size(px(13.))
             .capture_key_down(cx.listener(Self::key))
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                if s.dock.resize_panes(e) {
+                    cx.notify();
+                    return;
+                }
                 if let Some((side, start, width)) = s.drag {
                     if e.pressed_button.is_none() {
                         s.drag = None;
                         return;
                     }
                     let dx = f32::from(e.position.x) - start;
-                    if side == 0 {
+                    if side == 2 {
+                        s.settings.terminal_height =
+                            (width + start - f32::from(e.position.y)).clamp(115., 1200.);
+                    } else if side == 0 {
                         s.settings.left = (width + dx).clamp(150., 460.)
                     } else {
                         s.settings.right = (width - dx).clamp(270., 760.)
@@ -927,50 +1168,156 @@ impl Render for Axon {
                     cx.notify()
                 }
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, _| s.drag = None));
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, _, _, _| {
+                    s.drag = None;
+                    s.dock.end_resize()
+                }),
+            );
         if !self.zen {
             root = root.child(top)
         }
         root = root.child(body).child(status);
         if self.zen {
-            root = root.child(
-                div()
-                    .absolute()
-                    .top_1()
-                    .right_2()
-                    .child(button("Zen", "minimize", "Exit Zen", SUB, cx)),
-            )
+            root = root.child(div().absolute().top_1().right_2().child(button(
+                "Zen",
+                "minimize",
+                "Exit Zen",
+                palette().sub,
+                cx,
+            )))
         }
         if let Some(d) = &self.dialog {
             let hint = match d.kind.as_str() {
-                "Settings" => "Code font size · More options in settings.toml",
+                "Close window" if self.dock.has_shells() => {
+                    "Closing AXON ends the active shell sessions"
+                }
+                "Settings" => "Appearance and terminal",
+                "Terminal shell" => "Default shell for new terminals · Choose or type a path",
+                "Syntax colors" => "Syntax colors · Type to filter tokens",
+                k if k.starts_with("Color · ") => k,
+                "Font family" => "Editor and terminal font",
+                "Font size" => "Editor and terminal size in pixels",
+                "Cell corners" => "Cell corner radius in pixels",
                 "Input" | "Password" => t.prompt.as_deref().unwrap_or("Input"),
                 "Python environment" => "Select Python or type an absolute executable path",
                 "Open" => "Open notebook or directory • type a path",
                 "Visualize" => "Record",
                 other => other,
             };
-            let mut dialog = col()
-                .w(px(530.))
-                .p_3()
-                .gap_2()
-                .bg(rgb(RAISED))
-                .border_1()
-                .border_color(rgb(BORDER))
-                .rounded_md()
-                .shadow_lg()
-                .child(label(hint.to_owned(), BLUE))
-                .child(Input::new(&d.field));
+            let mut dialog =
+                col()
+                    .w(px((width - 44.).clamp(220., 530.)))
+                    .p_3()
+                    .gap_2()
+                    .bg(rgb(palette().paper))
+                    .border_1()
+                    .border_color(rgb(palette().border))
+                    .rounded(px(14.))
+                    .shadow_lg()
+                    .child(
+                        row()
+                            .child(
+                                label(hint.to_owned(), palette().accent)
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(div().flex_1())
+                            .child(hit("cancel-modal").child(icon("x", p.sub)).on_click(
+                                |_, w, cx| {
+                                    w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+                                },
+                            )),
+                    )
+                    .child(Input::new(&d.field))
+                    .when(d.kind.starts_with("Color · "), |r| {
+                        r.child(label(
+                            "Use #RRGGBB. Clear the field to restore the theme color.",
+                            p.sub,
+                        ))
+                    });
+            let mut results = col()
+                .id("command-results")
+                .gap_1()
+                .max_h(px(
+                    (f32::from(w.viewport_size().height) - 225.).clamp(90., 380.)
+                ))
+                .overflow_y_scroll()
+                .track_scroll(&d.scroll);
             for (j, value) in self.choices(cx).into_iter().enumerate() {
-                dialog = dialog.child(
-                    hit(format!("pick-{j}"))
-                        .when(d.index == j, |b| b.bg(rgb(0x29314b)))
-                        .child(value.clone())
-                        .on_click(
-                            cx.listener(move |s, _, w, cx| s.submit(Some(value.clone()), w, cx)),
+                let mut item = hit(format!("pick-{j}"))
+                    .flex_none()
+                    .h(px(32.))
+                    .gap_2()
+                    .overflow_hidden()
+                    .when(d.index == j, |b| b.bg(rgb(p.selected)));
+                if d.kind == "Settings" {
+                    let (name, setting) = match value.as_str() {
+                        "Syntax colors" => (
+                            "pipette",
+                            match self.settings.syntax.len() {
+                                0 => "Theme defaults".into(),
+                                1 => "1 override".into(),
+                                n => format!("{n} overrides"),
+                            },
                         ),
-                )
+                        "Font family" => ("type", self.settings.font_family.clone()),
+                        "Font size" => ("a-large-small", format!("{} px", self.settings.font_size)),
+                        "Cell corners" => ("square", format!("{} px", self.settings.cell_radius)),
+                        "Terminal shell" => (
+                            "square-terminal",
+                            if self.settings.shell.is_empty() {
+                                "Default".into()
+                            } else {
+                                self.settings.shell.clone()
+                            },
+                        ),
+                        _ => ("palette", self.settings.theme.clone()),
+                    };
+                    item = item
+                        .child(icon(name, p.accent))
+                        .child(value.clone())
+                        .child(div().flex_1())
+                        .child(label(setting, p.sub).max_w(px(265.)).truncate())
+                        .child(icon("chevron-right", p.sub));
+                } else if d.kind == "Syntax colors" {
+                    let color = theme::token_color(&self.settings, &value);
+                    item = item
+                        .child(div().size(px(14.)).rounded(px(4.)).bg(rgb(color)))
+                        .child(label(value.clone(), color))
+                        .child(div().flex_1())
+                        .child(
+                            label(format!("#{color:06x}"), p.sub)
+                                .font_family(self.settings.font_family.clone()),
+                        );
+                } else if d.kind == "Color theme" {
+                    let scheme = theme::Palette::named(&value);
+                    item = item.child(value.clone()).child(div().flex_1());
+                    for color in [
+                        scheme.blue,
+                        scheme.green,
+                        scheme.red,
+                        scheme.purple,
+                        scheme.gold,
+                    ] {
+                        item = item.child(div().size(px(13.)).rounded_full().bg(rgb(color)));
+                    }
+                    if self.settings.theme == value {
+                        item = item.child(icon("check", p.accent))
+                    }
+                } else {
+                    item = item
+                        .child(div().flex_1().truncate().child(value.clone()))
+                        .when(d.kind == "Font family", |r| {
+                            r.child(label("Aa 123  =>", p.sub).font_family(value.clone()))
+                        });
+                }
+                results =
+                    results.child(item.on_click(
+                        cx.listener(move |s, _, w, cx| s.submit(Some(value.clone()), w, cx)),
+                    ))
             }
+            dialog = dialog.child(results);
             root = root.child(
                 div()
                     .absolute()

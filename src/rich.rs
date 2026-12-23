@@ -173,11 +173,12 @@ impl Axon {
     pub fn outputs(&mut self, c: &Cell, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let mut output = col()
             .id(format!("outputs-{i}"))
-            .mt_2()
+            .mt_1()
             .mx_2()
+            .rounded(px(8.))
             .max_h(px(460.))
             .overflow_y_scroll()
-            .bg(rgb(SIDE))
+            .bg(rgb(palette().side))
             .p_3()
             .gap_2();
         for (j, o) in c.outputs().iter().enumerate() {
@@ -186,7 +187,7 @@ impl Axon {
             let d = &o["data"];
             let expand = self.tab().expanded.contains(&key);
             let toggle = hit(format!("toggle-{id}"))
-                .text_color(rgb(BLUE))
+                .text_color(rgb(palette().blue))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     let t = s.current();
                     if !t.expanded.remove(&key) {
@@ -278,7 +279,7 @@ impl Axon {
                             hit(format!("{id}-jump-{j}"))
                                 .child(label(
                                     format!("Go to cell {} · line {line}", index + 1),
-                                    BLUE,
+                                    palette().blue,
                                 ))
                                 .on_click(cx.listener(move |s, _, w, cx| {
                                     s.current().jump(index);
@@ -313,17 +314,17 @@ impl Axon {
                 text.clone()
             };
             let color = if o["output_type"] == "error" || o["name"] == "stderr" {
-                RED
+                palette().red
             } else {
-                TEXT
+                palette().text
             };
             output =
                 output
-                    .child(label(preview, color).font_family("monospace"))
+                    .child(label(preview, color).font_family(self.settings.font_family.clone()))
                     .child(
                         row()
                             .text_size(px(11.))
-                            .text_color(rgb(SUB))
+                            .text_color(rgb(palette().sub))
                             .when(truncated, |r| {
                                 r.child(toggle.child(if expand { "Less" } else { "Show more" }))
                             })

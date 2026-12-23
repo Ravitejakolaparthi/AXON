@@ -33,8 +33,25 @@ pub const COMMANDS: &[&str] = &[
     "Sidebar",
     "Minimap",
     "Settings",
+    "Terminal",
+    "New terminal",
+    "Split terminal",
+    "Maximize terminal",
+    "Kill terminal",
+    "Find in terminal",
+    "Clear terminal",
+    "Select all terminal text",
+    "Copy terminal",
+    "Paste terminal",
+    "Color theme",
+    "Syntax colors",
+    "Font family",
+    "Font size",
+    "Cell corners",
+    "Terminal shell",
     "Find",
     "Replace",
+    "Add Markdown",
     "Insert above",
     "Insert below",
     "Duplicate",
@@ -80,11 +97,22 @@ impl Axon {
     ) {
         let field = cx.new(|cx| {
             InputState::new(w, cx)
+                .placeholder(match kind {
+                    "Settings" => "Search settings",
+                    "Commands" => "Type a command",
+                    "Font family" => "Search installed fonts",
+                    "Terminal shell" => "Search shells or enter a path",
+                    "Find in terminal" => "Search scrollback",
+                    "Syntax colors" => "Filter by token name",
+                    _ if !options.is_empty() => "Filter options",
+                    _ => "",
+                })
                 .masked(kind == "Password")
                 .default_value(value.to_owned())
         });
         cx.subscribe(&field, |s, _, _: &InputEvent, cx| {
             if let Some(d) = s.dialog.as_mut() {
+                d.scroll.set_offset(point(px(0.), px(0.)));
                 d.index = 0
             }
             cx.notify()
@@ -101,6 +129,7 @@ impl Axon {
             field,
             index: 0,
             options,
+            scroll: ScrollHandle::new(),
         });
         cx.notify()
     }
@@ -110,7 +139,16 @@ impl Axon {
         d.options
             .iter()
             .filter(|x| x.to_lowercase().contains(&s))
-            .take(10)
+            .take(
+                if matches!(
+                    d.kind.as_str(),
+                    "Font family" | "Syntax colors" | "Commands" | "Terminal shell"
+                ) {
+                    128
+                } else {
+                    10
+                },
+            )
             .cloned()
             .collect()
     }
@@ -122,8 +160,10 @@ impl Axon {
         let raw = d.field.read(cx).value().to_string();
         let value = pick
             .or_else(|| {
-                if matches!(d.kind.as_str(), "Open" | "Python environment")
-                    && raw.starts_with('/')
+                if matches!(
+                    d.kind.as_str(),
+                    "Open" | "Python environment" | "Terminal shell"
+                ) && raw.starts_with('/')
                     && Path::new(&raw).exists()
                 {
                     None
@@ -134,7 +174,7 @@ impl Axon {
             .unwrap_or(raw);
         let kind = d.kind.as_str();
         match kind {
-            "Commands" | "Close window" | "Close tab"
+            "Terminal actions" | "Commands" | "Settings" | "Close window" | "Close tab"
                 if COMMANDS.contains(&value.as_str()) || d.options.contains(&value) =>
             {
                 if value == "Commands" {
@@ -237,18 +277,21 @@ impl Axon {
                     })
                 }
             }
-            "Settings" => {
-                if let Ok(n) = value.parse::<f32>()
-                    && n.is_finite()
-                {
-                    self.settings.font_size = n.clamp(9., 32.);
-                    self.current().list.remeasure();
-                    let _ = atomic(
-                        &home().join("settings.toml"),
-                        toml::to_string_pretty(&self.settings).unwrap().as_bytes(),
-                        None,
-                    );
-                }
+            "Syntax colors" if d.options.contains(&value) => {
+                self.prompt(
+                    &format!("Color · {value}"),
+                    vec![],
+                    &format!("#{:06x}", theme::token_color(&self.settings, &value)),
+                    w,
+                    cx,
+                );
+            }
+            k if k.starts_with("Color · ") => self.appearance(k, value, w, cx),
+            "Find in terminal" | "Paste multiple lines?" => {
+                self.terminal_submit(kind, value, w, cx)
+            }
+            "Color theme" | "Font family" | "Font size" | "Cell corners" | "Terminal shell" => {
+                self.appearance(kind, value, w, cx)
             }
             _ => {}
         }
@@ -260,19 +303,29 @@ impl Axon {
         if let Some(d) = &self.dialog {
             match k {
                 "escape" => {
+                    let terminal = matches!(
+                        d.kind.as_str(),
+                        "Terminal actions" | "Find in terminal" | "Paste multiple lines?"
+                    );
                     if matches!(d.kind.as_str(), "Input" | "Password") {
                         self.send(json!({"cmd":"interrupt"}), cx);
                         self.current().prompt = None;
                     }
+                    self.pending_paste = None;
                     self.dialog = None;
-                    self.focus.focus(w, cx);
+                    if terminal {
+                        self.terminal_focus.focus(w, cx)
+                    } else {
+                        self.focus.focus(w, cx);
+                    }
                 }
                 "enter" => self.submit(None, w, cx),
                 "up" | "down" => {
                     let len = self.choices(cx).len().max(1);
                     let i = d.index;
-                    self.dialog.as_mut().unwrap().index =
-                        (i + if k == "up" { len - 1 } else { 1 }) % len;
+                    let next = (i + if k == "up" { len - 1 } else { 1 }) % len;
+                    d.scroll.scroll_to_item(next);
+                    self.dialog.as_mut().unwrap().index = next;
                 }
                 _ => return,
             }
@@ -287,6 +340,9 @@ impl Axon {
             if m.alt { "alt-" } else { "" },
             k
         );
+        if self.terminal_key(e, &key, w, cx) {
+            return;
+        }
         let editing = self.tab().editing;
         let action = match key.as_str() {
             "ctrl-n" => "New",
@@ -528,6 +584,17 @@ impl Axon {
             return;
         }
         match cmd {
+            "Terminal"
+            | "New terminal"
+            | "Split terminal"
+            | "Maximize terminal"
+            | "Kill terminal"
+            | "Find in terminal"
+            | "Clear terminal"
+            | "Copy terminal"
+            | "Terminal actions"
+            | "Select all terminal text"
+            | "Paste terminal" => self.terminal_action(cmd, w, cx),
             "New" => {
                 self.focus.focus(w, cx);
                 self.add(Book::default(), None, None)
@@ -576,12 +643,60 @@ impl Axon {
                 cx,
             ),
             "Settings" => self.prompt(
-                "Settings",
-                vec![],
-                &self.settings.font_size.to_string(),
+                cmd,
+                [
+                    "Color theme",
+                    "Syntax colors",
+                    "Font family",
+                    "Font size",
+                    "Cell corners",
+                    "Terminal shell",
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+                "",
                 w,
                 cx,
             ),
+            "Syntax colors" => self.prompt(
+                cmd,
+                theme::tokens(theme::palette())
+                    .iter()
+                    .map(|(name, _)| name.to_string())
+                    .collect(),
+                "",
+                w,
+                cx,
+            ),
+            "Color theme" => self.prompt(
+                cmd,
+                theme::THEMES.iter().map(|s| s.to_string()).collect(),
+                "",
+                w,
+                cx,
+            ),
+            "Font family" => {
+                let mut names = cx.text_system().all_font_names();
+                names.sort();
+                names.retain(|s| s != theme::FONT);
+                names.insert(0, theme::FONT.to_owned());
+                self.prompt(cmd, names, "", w, cx)
+            }
+            "Font size" => self.prompt(cmd, vec![], &self.settings.font_size.to_string(), w, cx),
+            "Cell corners" => {
+                self.prompt(cmd, vec![], &self.settings.cell_radius.to_string(), w, cx)
+            }
+            "Terminal shell" => {
+                let mut shells: Vec<String> = fs::read_to_string("/etc/shells")
+                    .unwrap_or_default()
+                    .lines()
+                    .filter(|s| s.starts_with('/') && Path::new(s).is_file())
+                    .map(str::to_owned)
+                    .collect();
+                shells.insert(0, "Use login shell".into());
+                self.prompt(cmd, shells, "", w, cx)
+            }
             "Close tab" if self.tab().dirty => self.prompt(
                 "Close tab",
                 vec!["Save".into(), "Discard tab".into()],
@@ -601,7 +716,8 @@ impl Axon {
                     self.active = self.active.min(self.tabs.len() - 1)
                 }
             }
-            "Discard unsaved changes and exit" => {
+            "Discard unsaved changes and exit" | "End terminal sessions and exit" => {
+                self.dock = Default::default();
                 self.persist();
                 cx.quit()
             }
@@ -787,10 +903,10 @@ impl Axon {
             "Format" | "Diagnostics" | "Complete" | "Documentation" | "Definition"
             | "Run dependents" => self.language(cmd, cx),
             "Export visualization" | "Export PNG" | "Export graph" => self.export_view(cmd, cx),
-            "Insert above" | "Insert below" | "Duplicate" | "Delete" | "Move up" | "Move down"
-            | "Paste cells" | "Split" | "Merge" | "Code" | "Markdown" | "Raw" | "Clear outputs"
-            | "Clear all outputs" | "Toggle comment" => {
-                if n == 0 && !cmd.starts_with("Insert") {
+            "Add Markdown" | "Insert above" | "Insert below" | "Duplicate" | "Delete"
+            | "Move up" | "Move down" | "Paste cells" | "Split" | "Merge" | "Code" | "Markdown"
+            | "Raw" | "Clear outputs" | "Clear all outputs" | "Toggle comment" => {
+                if n == 0 && !cmd.starts_with("Insert") && cmd != "Add Markdown" {
                     return;
                 }
                 let clip = self.clipboard.clone();
@@ -799,13 +915,23 @@ impl Axon {
                 let cells = &mut t.book.cells;
                 let mut dest = i;
                 match cmd {
-                    "Insert above" | "Insert below" => {
+                    "Add Markdown" | "Insert above" | "Insert below" => {
                         dest = if cmd == "Insert above" {
                             i
                         } else {
                             (i + 1).min(n)
                         };
-                        cells.insert(dest, Cell::new("code", ""))
+                        cells.insert(
+                            dest,
+                            Cell::new(
+                                if cmd == "Add Markdown" {
+                                    "markdown"
+                                } else {
+                                    "code"
+                                },
+                                "",
+                            ),
+                        )
                     }
                     "Duplicate" => {
                         dest = range.end;
@@ -888,7 +1014,10 @@ impl Axon {
                 t.refresh();
                 t.jump(dest);
                 self.focus.focus(w, cx);
-                self.dirty(self.active, cx)
+                self.dirty(self.active, cx);
+                if cmd == "Add Markdown" {
+                    self.action("Edit", w, cx)
+                }
             }
             _ => {}
         }
