@@ -88,13 +88,17 @@ Open Python modules and UTF-8 text files up to 8 MiB beside notebooks. The works
 | Insert above or below, delete, undo cell operation | A / B, D D, Z |
 | Markdown or code in command mode | M / Y |
 
-Drag a cell's empty header area to reorder. Double-click Markdown to edit, then use Escape to render. The command palette also exposes split, merge, duplicate, raw cells, folding, diagnostics, run ranges, script export, stripped copies, recent files, recovery, and Zen mode. Use a unique filename for Save As and exports. Existing destinations are protected.
+Click in code to type. Newly inserted cells take keyboard focus. Select a cell and press **Enter** to edit, or double-click a Markdown preview. The **Edit** button also opens Markdown source. Use **Preview**, **Esc** or **Ctrl+Enter** to render Markdown. **Shift+Enter** renders and advances. These Markdown shortcuts do not execute adjacent Python cells.
+
+Markdown opens in preview mode alongside saved outputs. AXON prepares nearby previews on open and reuses parsed cells while scrolling. New equations render in the background using the bridge's Matplotlib, independently of the notebook kernel. Aligned equations, basic matrices and boxed formulas are supported. Unsupported formulas fall back to source. Delete `equations-v1.json` under the AXON settings directory while AXON is closed to clear the local equation image cache, which is limited to 4 MiB. Rendering leaves notebook JSON unchanged.
+
+Drag a cell's empty header area to reorder. The command palette also exposes split, merge, duplicate, raw cells, folding, diagnostics, run ranges, script export, stripped copies, recent files, recovery, and Zen mode. Use a unique filename for Save As and exports. Existing destinations are protected.
 
 ### Appearance
 
-Press **Ctrl+,** or use the gear on the left rail. The Settings popup has six sections. Use **Ctrl+F** to search, **↑/↓** to switch sections, **Apply** or **Ctrl+S** to save and stay open, **OK** to save and close, or **Escape** to discard changes since the last save. Under **Appearance** choose a theme tile for Tokyo Night, One Dark Pro or Nord. Tokyo Night is the default. Each preset sets the notebook chrome, editor syntax, terminal palette and selection colors. Choose **Syntax colors** to override individual tokens such as keywords or comments with a six-digit hex value. Clear a token's value to return to the current preset. Overrides persist across theme changes.
+Press **Ctrl+,** or use the gear on the left rail. Expand a category to jump to a section. **Ctrl+F** filters categories and shortcuts. **Esc** clears a search first. Use **Ctrl+Shift+E** to focus the navigation pane, **↑/↓** to switch categories, **Apply** or **Ctrl+S** to save and stay open, **OK** to save and close, or **Escape** to discard changes since the last save. Under **Appearance** choose Tokyo Night, One Dark Pro or Nord from **Color Theme**. Tokyo Night is the default. Each preset sets the notebook chrome, editor syntax, terminal palette and selection colors. Choose **Syntax colors** to override individual tokens such as keywords or comments with a six-digit hex value. Clear a token's value to return to the current preset. Overrides persist across theme changes.
 
-**Font family** searches installed fonts and includes a preview. The editor and terminal share the selected family and size. JetBrains Mono ships in regular, italic, bold and bold italic. Use a monospace family to keep the terminal grid aligned. **Cell corners** accepts 0–24 pixels. Appearance changes preview live. The Keymap page lists default shortcuts. To add custom bindings, edit the TOML file below.
+**Font family** searches installed fonts and includes a preview. The editor and terminal share the selected family and size. JetBrains Mono ships in regular, italic, bold and bold italic. Use a monospace family to keep the terminal grid aligned. **Corner Radius** accepts 0–24 pixels. Appearance changes preview live. The Keymap page lists default shortcuts. To add custom bindings, use **Edit in settings.toml** and relaunch after saving.
 
 ### Integrated terminal
 

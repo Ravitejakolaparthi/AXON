@@ -1,7 +1,7 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-#[derive(Deserialize, Serialize, Clone)]
+#[derive(Deserialize, Serialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct Settings {
     pub plot_style: String,
@@ -287,7 +287,20 @@ impl Tab {
             self.refresh()
         }
         if let Some(pos) = self.visible.iter().position(|v| *v == self.current) {
-            self.list.scroll_to_reveal_item(pos)
+            // GPUI's reveal calculation treats unmeasured rows as zero height.
+            // Anchor by index for distant jumps and for cells taller than the viewport.
+            if self
+                .list
+                .bounds_for_item(pos)
+                .is_none_or(|b| b.size.height > self.list.viewport_bounds().size.height)
+            {
+                self.list.scroll_to(ListOffset {
+                    item_ix: pos,
+                    offset_in_item: px(0.),
+                })
+            } else {
+                self.list.scroll_to_reveal_item(pos)
+            }
         }
     }
     pub fn checkpoint(&mut self) {

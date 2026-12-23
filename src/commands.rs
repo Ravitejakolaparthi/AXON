@@ -397,6 +397,12 @@ impl Axon {
                     self.dialog = None;
                     if terminal {
                         self.terminal_focus.focus(w, cx)
+                    } else if self.tab().editing
+                        && self.prefs.is_none()
+                        && !self.envs.open
+                        && self.viewer.is_none()
+                    {
+                        self.action("Edit", w, cx);
                     } else {
                         self.focus.focus(w, cx);
                     }
@@ -568,10 +574,13 @@ impl Axon {
             }
             _ => "",
         };
+        self.shortcut(&key, action, w, cx);
+    }
+    pub fn shortcut(&mut self, key: &str, action: &str, w: &mut Window, cx: &mut Context<Self>) {
         let cmd = self
             .settings
             .shortcuts
-            .get(&key)
+            .get(key)
             .cloned()
             .unwrap_or_else(|| action.to_string());
         if !cmd.is_empty() {
@@ -1082,15 +1091,16 @@ impl Axon {
                     "Inspect run" => "inspect",
                     _ => "normal",
                 };
-                self.run_indices(indices.collect(), mode, cx);
-                if matches!(cmd, "Advance" | "Run insert")
-                    || self
-                        .tab()
-                        .book
-                        .cells
-                        .get(i)
-                        .is_some_and(|c| c.kind() == "markdown")
-                {
+                let markdown = self
+                    .tab()
+                    .book
+                    .cells
+                    .get(i)
+                    .is_some_and(|c| c.kind() == "markdown");
+                if !(markdown && matches!(cmd, "Run" | "Advance" | "Run insert")) {
+                    self.run_indices(indices.collect(), mode, cx);
+                }
+                if markdown || matches!(cmd, "Advance" | "Run insert") {
                     self.action("Command mode", w, cx);
                     if cmd == "Run insert" || cmd == "Advance" && i + 1 == n {
                         self.action("Insert below", w, cx)
@@ -1108,7 +1118,29 @@ impl Axon {
                 self.current().editing = true;
                 self.current().folds.input.remove(&key);
                 if let Some(e) = self.editor(w, cx) {
-                    e.update(cx, |e, cx| e.focus(w, cx))
+                    e.update(cx, |e, cx| e.focus(w, cx));
+                    // A rendered Markdown cell has no editor until its next layout.
+                    // Restore focus after that layout only if the target is still current.
+                    let owner = cx.weak_entity();
+                    let tab = self.tab().id;
+                    w.on_next_frame(move |w, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            let t = s.tab();
+                            if t.id == tab
+                                && t.editing
+                                && t.book.cells.get(t.current).is_some_and(|c| c.key == key)
+                                && s.dialog.is_none()
+                                && s.prefs.is_none()
+                                && !s.envs.open
+                                && s.viewer.is_none()
+                                && !s.terminal_focus.is_focused(w)
+                                && !s.project.focus.is_focused(w)
+                                && !e.focus_handle(cx).is_focused(w)
+                            {
+                                e.update(cx, |e, cx| e.focus(w, cx))
+                            }
+                        });
+                    });
                 }
                 self.current().list.remeasure()
             }
@@ -1138,8 +1170,14 @@ impl Axon {
                 };
                 if !set.remove(&key) {
                     set.insert(key);
+                    if cmd == "Fold input" {
+                        t.editing = false;
+                    }
                 }
-                t.refresh()
+                t.refresh();
+                if cmd == "Fold input" {
+                    self.focus.focus(w, cx);
+                }
             }
             "Copy cells" => self.clipboard = self.tab().book.cells[range].to_vec(),
             "Undo" | "Redo" => {
@@ -1278,7 +1316,7 @@ impl Axon {
                 t.jump(dest);
                 self.focus.focus(w, cx);
                 self.dirty(self.active, cx);
-                if cmd == "Add Markdown" {
+                if matches!(cmd, "Add Markdown" | "Insert above" | "Insert below") {
                     self.action("Edit", w, cx)
                 }
             }

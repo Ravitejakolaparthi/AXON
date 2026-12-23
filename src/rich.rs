@@ -79,16 +79,35 @@ fn safe_svg(s: &str) -> bool {
         })
     })
 }
+type Sources = HashMap<String, Arc<Image>>;
+#[derive(Clone)]
+pub struct Preview {
+    source: std::sync::Weak<V>,
+    key: String,
+    revision: usize,
+    state: Entity<component::text::TextViewState>,
+    images: Arc<Sources>,
+}
 impl Axon {
-    pub fn markdown(
-        &mut self,
-        id: &str,
-        s: &str,
-        attachments: &V,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (s, mut images) = self.math.prepare(s);
-        self.math(cx);
+    // Hold parsed Markdown independently of the virtual list. Repainting or
+    // scrolling a cell back into view can reuse its document and image handles.
+    fn preview(&mut self, c: &Cell, cx: &mut Context<Self>) -> Preview {
+        let source = Arc::downgrade(&c.data);
+        if let Some(hit) = self.markdown_cache.iter().find(|v| {
+            v.key == c.key
+                && v.source.ptr_eq(&source)
+                && (v.revision == usize::MAX || v.revision == self.math.revision)
+        }) {
+            return hit.clone();
+        }
+        let text = c.source();
+        let revision = if text.contains(['$', '\\']) {
+            self.math.revision
+        } else {
+            usize::MAX
+        };
+        let (s, mut images) = self.math.prepare(&text);
+        let attachments = &c.data["attachments"];
         if let Some(map) = attachments.as_object() {
             for (name, entry) in map.iter().take(16) {
                 for (mime, kind) in [
@@ -105,28 +124,112 @@ impl Axon {
             }
         }
 
-        component::text::TextView::markdown(
-            SharedString::from(format!("md-view-{id}")),
-            s.to_owned(),
-        )
-        .scrollable(false)
-        .on_link_click(|url, _, _, cx| {
-            if url.starts_with("https://") || url.starts_with("http://") {
-                cx.open_url(url)
-            }
-        })
-        .image_source(move |url| {
-            if let Some(image) = images.get(url.as_ref()) {
-                return image.clone().into();
-            }
-            Arc::new(Image::from_bytes(
-                ImageFormat::Svg,
-                b"<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>".to_vec(),
-            ))
-            .into()
-        })
-        .into_any_element()
+        let preview = Preview {
+            source,
+            key: c.key.clone(),
+            revision,
+            state: cx.new(|cx| component::text::TextViewState::markdown(&s, cx)),
+            images: Arc::new(images),
+        };
+        self.markdown_cache
+            .retain(|v| v.source.strong_count() > 0 && !v.source.ptr_eq(&preview.source));
+        let mut size = self
+            .markdown_cache
+            .iter()
+            .chain(std::iter::once(&preview))
+            .flat_map(|v| v.images.values())
+            .map(|img| img.bytes.len())
+            .sum::<usize>();
+        while !self.markdown_cache.is_empty()
+            && (self.markdown_cache.len() >= 64 || size > 32 * 1024 * 1024)
+        {
+            let item = self.markdown_cache.pop_front().unwrap();
+            size -= item
+                .images
+                .values()
+                .map(|img| img.bytes.len())
+                .sum::<usize>();
+        }
+        self.markdown_cache.push_back(preview.clone());
+        preview
     }
+    pub fn prime_markdown(&mut self, cx: &mut Context<Self>) {
+        let t = self.tab();
+        let start = t.visible.iter().position(|&i| i == t.current).unwrap_or(0);
+        let cells = t
+            .visible
+            .iter()
+            .skip(start)
+            .take(64)
+            .map(|&i| &t.book.cells[i])
+            .filter(|c| c.kind() == "markdown" && !t.folds.input.contains(&c.key))
+            .cloned()
+            .collect::<Vec<_>>();
+        for (index, c) in cells.iter().enumerate() {
+            if index < 6 && c.data.get("attachments").is_none() {
+                self.preview(c, cx);
+            } else {
+                let source = c.source();
+                if source.len() < 32768 && source.contains(['$', '\\']) {
+                    self.math.prepare(&source);
+                }
+            }
+        }
+        self.math(cx);
+    }
+    pub fn markdown_cell(&mut self, c: &Cell, cx: &mut Context<Self>) -> AnyElement {
+        let preview = self.preview(c, cx);
+        self.math(cx);
+        markdown_view(
+            component::text::TextView::new(&preview.state),
+            preview.images,
+        )
+    }
+    fn markdown_output(&mut self, id: &str, text: &str, cx: &mut Context<Self>) -> AnyElement {
+        let (s, images) = self.math.prepare(text);
+        self.math(cx);
+        markdown_view(
+            component::text::TextView::markdown(SharedString::from(format!("md-view-{id}")), s),
+            Arc::new(images),
+        )
+    }
+}
+fn markdown_view(view: component::text::TextView, images: Arc<Sources>) -> AnyElement {
+    let p = palette();
+    view.style(component::text::TextViewStyle {
+        is_dark: true,
+        table_head: StyleRefinement::default()
+            .bg(rgb(p.raised))
+            .text_color(rgb(p.text))
+            .font_weight(FontWeight::SEMIBOLD),
+        table: StyleRefinement::default()
+            .bg(rgb(p.side))
+            .border_color(rgb(p.border)),
+        code_block: StyleRefinement::default().bg(rgb(p.side)),
+        inline_code: HighlightStyle {
+            background_color: Some(rgb(p.raised).into()),
+            color: Some(rgb(p.cyan).into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .scrollable(false)
+    .on_link_click(|url, _, _, cx| {
+        if url.starts_with("https://") || url.starts_with("http://") {
+            cx.open_url(url)
+        }
+    })
+    .image_source(move |url| {
+        if let Some(image) = images.get(url.as_ref()) {
+            return image.clone().into();
+        }
+        Arc::new(Image::from_bytes(
+            ImageFormat::Svg,
+            b"<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>".to_vec(),
+        ))
+        .into()
+    })
+    .into_any_element()
 }
 fn plain(o: &V) -> String {
     let d = &o["data"];
@@ -307,12 +410,11 @@ impl Axon {
                 if !expr.contains('$') {
                     expr = ["$$", &expr, "$$"].concat()
                 }
-                output = output.child(self.markdown(&id, &expr, &V::Null, cx));
+                output = output.child(self.markdown_output(&id, &expr, cx));
                 continue;
             }
             if d.get("text/markdown").is_some() {
-                output =
-                    output.child(self.markdown(&id, &lines(&d["text/markdown"]), &V::Null, cx));
+                output = output.child(self.markdown_output(&id, &lines(&d["text/markdown"]), cx));
                 continue;
             }
             let text = plain(o);

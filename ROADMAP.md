@@ -20,6 +20,7 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [x] Add high-resolution Matplotlib and Seaborn, Ember and editor palettes, native zoom, pan, cursor coordinates, gallery and PNG export.
 - [ ] Add point snapping, vector and widget viewers, environment lockfile controls, explicit cancellation and dependency conflict previews.
 - [x] Integrate Python environment selection, queues, standard Jupyter outputs, stream handling, stdin, plots, kernel lifecycle and crash recovery.
+- [x] Prepare Markdown on open, reuse parsed previews and cache rendered equations. Exercise real pointer events, typing, undo and preview with notebook copies.
 - [x] Add native Markdown, equations, a minimap, Tree-sitter, Ruff and notebook-wide Jedi requests.
 - [ ] Exercise concurrent saves and simulated power loss. Add recovery diffing and file reload.
 - [ ] Handle multiple headings in a single cell, recursive directory expansion, optimized rich tables, widgets, broad SVG and more math syntax.

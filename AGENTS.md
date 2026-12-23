@@ -13,3 +13,5 @@ for native picker requests on a private test bus. Keep user-edited examples out 
 by setting AXON_EXAMPLES_DIR to a clean copy of the tracked examples when staging releases.
 Run scripts/smoke-plots.sh to exercise plot output and a temporary uv environment.
 Keep interpreter discovery passive and package writes isolated to user-selected virtual environments.
+Run scripts/smoke-edit.sh for native notebook typing, Markdown preview and settings search.
+Supply only temporary notebook copies to AXON_NOTEBOOK_FIXTURES. Keep rendering independent of kernel execution.

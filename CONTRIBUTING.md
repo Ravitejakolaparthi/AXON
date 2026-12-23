@@ -8,6 +8,7 @@ Use a recent stable Rust and uv. Read [AGENTS.md](AGENTS.md), [the design](docs/
 ./scripts/test.sh
 ./scripts/build.sh
 ./scripts/smoke.sh
+./scripts/smoke-edit.sh
 ./scripts/smoke-project.sh
 ./scripts/smoke-plots.sh
 ./scripts/smoke-chooser.sh

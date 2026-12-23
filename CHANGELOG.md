@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0 · fifth local build
+
+- Fixed notebook mouse focus, keyboard editing, Markdown preview and navigation to distant cells.
+- Prepared Markdown on open, cached equation images and added aligned and boxed formulas. Improved Markdown table contrast.
+- Reworked Settings with expandable navigation, search, compact controls, a live Python preview and a shortcut to settings.toml.
+
 ## 0.1.0 · fourth local build
 
 - Added Matplotlib and Seaborn plot styling, a high-resolution figure viewer with coordinate inspection, and the training diagnostics notebook.

@@ -49,7 +49,14 @@ def test_language():
 
 
 def test_math():
-    items = [r"x^2", r"\frac{a}{b}", r"\begin{bmatrix}1&2\\3&4\end{bmatrix}"]
+    items = [
+        r"x^2",
+        r"\frac{a}{b}",
+        r"\begin{bmatrix}1&2\\3&4\end{bmatrix}",
+        r"\begin{align}\sum\limits_{i=0}^n i &= x \tag{4}\\ y &= \frac{1}{m}\end{align}",
+        r"\begin{aligned}a &= b\\[4pt] c &= d\end{aligned}",
+        r"\boxed{\frac{1}{\text{batch\_size}}}",
+    ]
     images = tool("math_render", items)
     assert set(images) == set(items)
     assert all(v.startswith("iVBOR") for v in images.values())

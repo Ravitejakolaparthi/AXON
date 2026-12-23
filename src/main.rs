@@ -1,4 +1,6 @@
 mod commands;
+#[cfg(feature = "ui-smoke")]
+mod edit_smoke;
 mod environments;
 mod kernel;
 mod language;
@@ -39,6 +41,7 @@ struct Prompt {
 }
 struct Axon {
     math: math::Math,
+    markdown_cache: std::collections::VecDeque<rich::Preview>,
     viewer: Option<plots::Viewer>,
     rasters: plots::RasterCache,
     tabs: Vec<Tab>,
@@ -117,7 +120,8 @@ impl Axon {
         let focus = cx.focus_handle();
         focus.focus(w, cx);
         let mut this = Self {
-            math: Default::default(),
+            math: math::Math::open(),
+            markdown_cache: Default::default(),
             viewer: None,
             rasters: Default::default(),
             tabs: vec![],
@@ -669,6 +673,10 @@ fn main() {
                 #[cfg(feature = "ui-smoke")]
                 if std::env::var_os("AXON_PLOTS_TEST").is_some() {
                     environments::smoke(view.clone(), w, cx);
+                }
+                #[cfg(feature = "ui-smoke")]
+                if std::env::var_os("AXON_EDIT_TEST").is_some() {
+                    edit_smoke::start(view.clone(), w, cx)
                 }
                 #[cfg(feature = "ui-smoke")]
                 if std::env::var_os("AXON_PROJECT_TEST").is_some() {

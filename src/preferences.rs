@@ -2,133 +2,209 @@
 use super::*;
 use ui::*;
 
-const PAGES: [(&str, &str, &str); 6] = [
+const BG: u32 = 0x0d1016;
+const NAV: u32 = 0x202227;
+const FIELD: u32 = 0x202329;
+const EDGE: u32 = 0x32353b;
+const FG: u32 = 0xc9cdd5;
+const DIM: u32 = 0x969ca7;
+const BLUE: u32 = 0x50b5fa;
+
+type Page = (&'static str, &'static [(&'static str, usize)], &'static str);
+const PAGES: [Page; 6] = [
     (
         "Appearance",
-        "palette",
-        "theme colors font size corners syntax",
+        &[("Theme", 0), ("Typography", 3), ("Notebook cells", 6)],
+        "color theme colors editor font family size corner corners radius syntax typography tokyo night one dark pro nord",
     ),
     (
         "Editor",
-        "file-pen",
-        "wrap notebook autosave minimap plots matplotlib seaborn",
+        &[("Editing", 0), ("Auto save", 2), ("Notebooks", 5)],
+        "word wrap notebook auto save autosave delay minimap plots style matplotlib seaborn",
     ),
     (
-        "Workspace",
-        "folder-open",
-        "files explorer hidden directory sidebar",
+        "Search & Files",
+        &[("Explorer", 0), ("Open folders", 3)],
+        "workspace files explorer hidden directory sidebar width",
     ),
     (
         "Terminal",
-        "square-terminal",
-        "shell scrollback history height",
+        &[("Sessions", 0), ("Layout", 3)],
+        "default shell scrollback history height panel",
     ),
     (
         "Neural Lens",
-        "brain-circuit",
-        "recording memory events limit",
+        &[("Recording", 0)],
+        "recording memory events limit snapshot budget operations",
     ),
-    ("Keymap", "keyboard", "keyboard shortcuts keybindings"),
+    (
+        "Keymap",
+        &[("Shortcuts", 0)],
+        "keyboard shortcuts keybindings",
+    ),
 ];
+const BINDINGS: &[(&str, &str)] = &[
+    ("Open folder", "Ctrl K   Ctrl O"),
+    ("Open file", "Ctrl O"),
+    ("Focus explorer", "Ctrl Shift E"),
+    ("Quick open", "Ctrl P"),
+    ("Search in files", "Ctrl Shift F"),
+    ("Toggle sidebar", "Ctrl B"),
+    ("Rename item", "F2"),
+    ("Move to Trash", "Delete"),
+    ("Next / previous tab", "Ctrl Tab  /  Ctrl Shift Tab"),
+    ("Reopen tab", "Ctrl Shift T"),
+    ("Save all", "Ctrl K   S"),
+    ("Keyboard shortcuts", "Ctrl K   Ctrl S"),
+    ("Terminal", "Ctrl `"),
+    ("Settings", "Ctrl ,"),
+    ("Format", "Ctrl Shift I"),
+    ("Run cell", "Ctrl Enter"),
+    ("Visualize", "Ctrl Shift V"),
+];
+
+fn pages(query: &str) -> Vec<usize> {
+    PAGES
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (name, _, terms))| {
+            let keywords = format!("{} {terms}", name.to_lowercase());
+            let hit = query.split_whitespace().all(|word| keywords.contains(word))
+                || index == 5
+                    && BINDINGS
+                        .iter()
+                        .any(|(name, keys)| binding_match(name, keys, query));
+            hit.then_some(index)
+        })
+        .collect()
+}
+fn binding_match(name: &str, keys: &str, query: &str) -> bool {
+    let text = format!("{name} {keys}").to_lowercase();
+    query.split_whitespace().all(|word| text.contains(word))
+}
 pub struct Preferences {
+    sample: Entity<EditorState>,
+    expanded: Option<usize>,
+    scroll: ScrollHandle,
     baseline: Settings,
     original_mini: bool,
-    page: usize,
+    pub(super) page: usize,
     filter: Entity<InputState>,
 }
-fn title(name: &'static str) -> Div {
-    label(name, palette().text)
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(14.))
-}
-fn setting(name: &'static str, detail: &'static str) -> Div {
-    row().w_full().min_h(px(54.)).gap_3().flex_none().child(
-        col()
-            .flex_1()
-            .gap_1()
-            .child(label(name, palette().text))
-            .child(label(detail, palette().sub).text_size(px(12.))),
-    )
-}
-fn line() -> Div {
-    div()
-        .w_full()
+fn section(name: &'static str) -> Div {
+    label(name, DIM)
+        .text_size(px(12.))
+        .pt_4()
+        .pb_2()
         .flex_none()
-        .h(px(1.))
-        .bg(rgb(palette().border))
+        .border_b_1()
+        .border_color(rgb(EDGE))
+}
+fn setting(name: &'static str, detail: &'static str, control: impl IntoElement) -> Div {
+    row()
+        .flex_none()
+        .min_h(px(73.))
+        .py_3()
+        .gap_5()
+        .border_b_1()
+        .border_color(rgb(0x262931))
+        .child(
+            col().flex_1().gap_1().child(label(name, FG)).child(
+                label(detail, DIM)
+                    .text_size(px(12.))
+                    .line_height(px(19.))
+                    .max_w(px(395.)),
+            ),
+        )
+        .child(control)
+}
+fn field() -> Div {
+    row()
+        .gap_2()
+        .px_2()
+        .h(px(28.))
+        .rounded(px(4.))
+        .bg(rgb(FIELD))
+        .border_1()
+        .border_color(rgb(EDGE))
+        .flex_none()
 }
 fn choose(cmd: &'static str, value: &str, cx: &Context<Axon>) -> Stateful<Div> {
-    let p = palette();
-    button(cmd, "", "", p.text, cx)
-        .gap_2()
-        .h(px(32.))
-        .max_w(px(220.))
-        .rounded(px(8.))
-        .bg(rgb(p.raised))
-        .border_1()
-        .border_color(rgb(p.border))
-        .child(div().truncate().child(value.to_owned()))
-        .child(icon("chevron-down", p.sub))
-}
-fn switch(name: &'static str, on: bool, cx: &Context<Axon>) -> Stateful<Div> {
-    let p = palette();
-    hit(name)
-        .rounded_full()
-        .w(px(38.))
-        .h(px(22.))
-        .p(px(3.))
-        .flex_none()
-        .bg(rgb(if on { p.accent } else { p.border }))
-        .when(on, |r| r.justify_end())
+    field()
+        .id(cmd)
+        .cursor_pointer()
+        .hover(|r| r.border_color(rgb(DIM)))
+        .child(label(value.to_owned(), FG).max_w(px(185.)).truncate())
         .child(
-            div()
-                .size(px(16.))
-                .rounded_full()
-                .bg(rgb(if on { p.bg } else { p.text })),
+            col()
+                .gap_0()
+                .child(icon("chevron-up", DIM).size(px(10.)))
+                .child(icon("chevron-down", DIM).size(px(10.))),
         )
-        .on_click(cx.listener(move |s, _, w, cx| s.adjust(name, 1, w, cx)))
+        .on_click(cx.listener(move |s, _, w, cx| s.action(cmd, w, cx)))
 }
-fn stepper(name: &'static str, value: String, cx: &Context<Axon>) -> Div {
-    let p = palette();
-    let step = |i: i32| {
-        hit(format!("{name}{i}"))
-            .size(px(28.))
-            .px_0()
+fn toggle(key: &'static str, on: bool, cx: &Context<Axon>) -> Stateful<Div> {
+    field()
+        .id(key)
+        .cursor_pointer()
+        .hover(|r| r.border_color(rgb(DIM)))
+        .child(label(
+            if on { "On" } else { "Off" },
+            if on { BLUE } else { DIM },
+        ))
+        .child(
+            icon(
+                if on { "check" } else { "minus" },
+                if on { BLUE } else { DIM },
+            )
+            .size(px(13.)),
+        )
+        .on_click(cx.listener(move |s, _, w, cx| s.adjust(key, 1, w, cx)))
+}
+fn stepper(key: &'static str, value: String, cx: &Context<Axon>) -> Div {
+    let step = |delta: i32| {
+        hit(format!("{key}-{delta}"))
+            .size(px(25.))
+            .p_0()
+            .rounded(px(3.))
             .justify_center()
-            .child(icon(if i < 0 { "minus" } else { "plus" }, p.sub))
-            .on_click(cx.listener(move |s, _, w, cx| s.adjust(name, i, w, cx)))
+            .child(icon(if delta < 0 { "minus" } else { "plus" }, DIM).size(px(12.)))
+            .on_click(cx.listener(move |s, _, w, cx| s.adjust(key, delta, w, cx)))
     };
-    row()
-        .h(px(32.))
-        .bg(rgb(p.raised))
-        .border_1()
-        .border_color(rgb(p.border))
-        .rounded(px(8.))
-        .flex_none()
+    field()
+        .px_0()
+        .gap_1()
         .child(step(-1))
-        .child(label(value, p.text).min_w(px(55.)).text_center())
+        .child(label(value, FG).min_w(px(48.)).text_center())
         .child(step(1))
 }
 impl Axon {
     pub fn show_settings(&mut self, keymap: bool, w: &mut Window, cx: &mut Context<Self>) {
-        let field = cx.new(|cx| InputState::new(w, cx).placeholder("Search settings"));
+        self.message.clear();
+        let sample = cx.new(|cx| EditorState::new(w, cx)
+            .language("python").line_number(true).folding(true).soft_wrap(false)
+            .default_value("def forward(self, x):\n    h = torch.tanh(self.hidden(x))\n    logits = self.output(h) / 0.8\n    return logits.softmax(dim=-1)"));
+        let field = cx.new(|cx| InputState::new(w, cx).placeholder("Search settings…"));
         cx.subscribe(&field, |s, field, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change)
                 && let Some(prefs) = &mut s.prefs
             {
                 let q = field.read(cx).value().to_lowercase();
-                if !q.is_empty()
-                    && let Some(i) = PAGES.iter().position(|(name, _, keys)| {
-                        name.to_lowercase().contains(&q) || keys.contains(&q)
-                    })
+                let matches = pages(&q);
+                if let Some(&first) = matches.first()
+                    && !matches.contains(&prefs.page)
                 {
-                    prefs.page = i;
+                    prefs.page = first;
+                    prefs.scroll.set_offset(point(px(0.), px(0.)));
                 }
                 cx.notify()
             }
         })
         .detach();
         self.prefs = Some(Preferences {
+            sample,
+            expanded: None,
+            scroll: ScrollHandle::new(),
             baseline: self.settings.clone(),
             original_mini: self.mini,
             page: if keymap { 5 } else { 0 },
@@ -170,7 +246,7 @@ impl Axon {
             self.settings = prefs.baseline;
             self.mini = prefs.original_mini;
             self.message.clear();
-        } else if !self.save_settings() {
+        } else if self.settings != prefs.baseline && !self.save_settings() {
             self.prefs = Some(prefs);
             cx.notify();
             return;
@@ -285,14 +361,23 @@ impl Axon {
         let key = e.keystroke.key.as_str();
         let m = e.keystroke.modifiers;
         let prefs = self.prefs.as_mut().unwrap();
+        let query = prefs.filter.read(cx).value().to_lowercase();
+        let matches = pages(&query);
         match key {
+            "escape" if !query.is_empty() => {
+                prefs.filter.update(cx, |f, cx| f.set_value("", w, cx))
+            }
             "escape" => self.finish_settings("Cancel", w, cx),
-            "enter" => self.finish_settings("OK", w, cx),
+            "enter" if prefs.filter.focus_handle(cx).is_focused(w) => self.focus.focus(w, cx),
+            "enter" if !matches.is_empty() => self.finish_settings("OK", w, cx),
             "s" if m.control => self.finish_settings("Apply", w, cx),
             "f" if m.control => prefs.filter.update(cx, |f, cx| f.focus(w, cx)),
-            "down" | "up" => {
-                prefs.page =
-                    (prefs.page + if key == "up" { PAGES.len() - 1 } else { 1 }) % PAGES.len()
+            "e" if m.control && m.shift => self.focus.focus(w, cx),
+            "down" | "up" if !matches.is_empty() => {
+                let i = matches.iter().position(|i| *i == prefs.page).unwrap_or(0);
+                let n = matches.len();
+                prefs.page = matches[(i + if key == "up" { n - 1 } else { 1 }) % n];
+                prefs.scroll.set_offset(point(px(0.), px(0.)));
             }
             _ => return,
         }
@@ -302,359 +387,464 @@ impl Axon {
     }
     pub fn preferences(&self, w: &Window, cx: &Context<Self>) -> AnyElement {
         let prefs = self.prefs.as_ref().unwrap();
-        let p = palette();
         let cfg = &self.settings;
-        let mut nav = col()
-            .gap_1()
-            .p_3()
-            .h_full()
-            .w(px(198.))
-            .flex_none()
-            .bg(rgb(p.side))
-            .child(div().mb_2().child(Input::new(&prefs.filter)));
-        for (i, (name, symbol, _)) in PAGES.iter().enumerate() {
-            let active = prefs.page == i;
-            nav = nav.child(
-                hit(format!("pref-{name}"))
+        let changed = cfg != &prefs.baseline || prefs.original_mini != self.mini;
+        let query = prefs.filter.read(cx).value().to_lowercase();
+        let matches = pages(&query);
+        let dims = w.viewport_size();
+        let compact = dims.width < px(820.);
+        let mut tree = col()
+            .id("settings-tree")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
+        for &i in &matches {
+            let (name, groups, _) = PAGES[i];
+            let expanded = prefs.expanded == Some(i);
+            tree = tree.child(
+                row()
+                    .id(("category", i))
+                    .flex_none()
                     .gap_2()
-                    .h(px(34.))
-                    .rounded(px(8.))
-                    .when(active, |r| r.bg(rgb(p.selected)))
-                    .child(icon(symbol, if active { p.accent } else { p.sub }))
-                    .child(*name)
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.prefs.as_mut().unwrap().page = i;
+                    .h(px(29.))
+                    .px_2()
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .text_color(rgb(DIM))
+                    .hover(|r| r.bg(rgb(0x292c31)).text_color(rgb(FG)))
+                    .when(i == prefs.page, |r| r.bg(rgb(0x313338)).text_color(rgb(FG)))
+                    .child(
+                        icon(
+                            if expanded {
+                                "chevron-down"
+                            } else {
+                                "chevron-right"
+                            },
+                            DIM,
+                        )
+                        .size(px(13.)),
+                    )
+                    .child(name)
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        let prefs = s.prefs.as_mut().unwrap();
+                        prefs.page = i;
+                        prefs.expanded = (!expanded).then_some(i);
+                        prefs.scroll.set_offset(point(px(0.), px(0.)));
+                        s.focus.focus(w, cx);
                         s.message.clear();
-                        cx.notify()
+                        cx.notify();
                     })),
             );
+            if expanded {
+                for &(group, index) in groups {
+                    tree = tree.child(
+                        hit(format!("group-{group}"))
+                            .h(px(27.))
+                            .pl_8()
+                            .rounded(px(4.))
+                            .flex_none()
+                            .child(label(group, DIM).text_size(px(12.)))
+                            .on_click(cx.listener(move |s, _, w, cx| {
+                                let prefs = s.prefs.as_mut().unwrap();
+                                prefs.page = i;
+                                prefs.scroll.scroll_to_top_of_item(
+                                    if i == 1 && index == 5 && s.settings.autosave_ms == 0 {
+                                        4
+                                    } else {
+                                        index
+                                    },
+                                );
+                                s.focus.focus(w, cx);
+                                cx.notify();
+                            })),
+                    );
+                }
+            }
         }
+        let nav = col()
+            .h_full()
+            .w(px(if compact { 180. } else { 226. }))
+            .flex_none()
+            .bg(rgb(NAV))
+            .border_r_1()
+            .border_color(rgb(0x41434a))
+            .p(px(10.))
+            .gap_3()
+            .child(
+                row()
+                    .bg(rgb(BG))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(rgb(0x44464d))
+                    .h(px(29.))
+                    .flex_none()
+                    .child(
+                        Input::new(&prefs.filter)
+                            .appearance(false)
+                            .bordered(false)
+                            .prefix(icon("search", DIM).size(px(13.)))
+                            .cleanable(true),
+                    ),
+            )
+            .child(tree)
+            .child(
+                row()
+                    .border_t_1()
+                    .border_color(rgb(EDGE))
+                    .pt_2()
+                    .gap_2()
+                    .child(
+                        label("Ctrl-Shift-E", DIM)
+                            .bg(rgb(0x2b2e33))
+                            .rounded(px(3.))
+                            .px_1()
+                            .text_size(px(11.)),
+                    )
+                    .child(label("Focus Navbar", DIM).text_size(px(11.))),
+            );
         let mut content = col()
             .id(("preference-page", prefs.page))
             .overflow_y_scroll()
-            .h_full()
+            .track_scroll(&prefs.scroll)
             .flex_1()
-            .px_5()
-            .py_4()
+            .min_h_0()
+            .pb_5();
+        if matches.is_empty() {
+            content =
+                content.child(label("Try another search or press Esc to clear it.", DIM).pt_3());
+        } else {
+            match prefs.page {
+                0 => {
+                    content = content
+                        .child(section("Theme"))
+                        .child(setting(
+                            "Color Theme",
+                            "The theme used for the workspace, notebook editor and terminal.",
+                            choose("Color theme", &cfg.theme, cx),
+                        ))
+                        .child(
+                            setting(
+                                "Syntax Colors",
+                                "Override individual token colors across themes.",
+                                choose(
+                                    "Syntax colors",
+                                    if cfg.syntax.is_empty() {
+                                        "Default"
+                                    } else {
+                                        "Custom"
+                                    },
+                                    cx,
+                                ),
+                            )
+                            .bg(rgb(0x11141b))
+                            .px_4(),
+                        )
+                        .child(section("Typography"))
+                        .child(setting(
+                            "Font Family",
+                            "The monospace font used in cells, files and terminal sessions.",
+                            choose("Font family", &cfg.font_family, cx),
+                        ))
+                        .child(setting(
+                            "Font Size",
+                            "Set the size of editor and terminal text in pixels.",
+                            stepper("Font size", format!("{} px", cfg.font_size), cx),
+                        ))
+                        .child(section("Notebook cells"))
+                        .child(setting(
+                            "Corner Radius",
+                            "Round the corners of notebook cells. Set to zero for square corners.",
+                            stepper("Corners", format!("{} px", cfg.cell_radius), cx),
+                        ))
+                        .child(
+                            col()
+                                .relative()
+                                .flex_none()
+                                .mt_4()
+                                .rounded(px(cfg.cell_radius))
+                                .overflow_hidden()
+                                .bg(rgb(palette().paper))
+                                .border_1()
+                                .border_color(rgb(EDGE))
+                                .p_2()
+                                .child(
+                                    Editor::new(&prefs.sample)
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .text_size(px(cfg.font_size))
+                                        .h(px((cfg.font_size * 6. + 14.).clamp(84., 168.))),
+                                )
+                                .child(div().absolute().inset_0().occlude()),
+                        );
+                }
+                1 => {
+                    content = content
+                        .child(section("Editing"))
+                        .child(setting(
+                            "Word Wrap",
+                            "Wrap long lines in files and code cells at the edge of the editor.",
+                            toggle("Wrap", cfg.wrap, cx),
+                        ))
+                        .child(section("Auto save"))
+                        .child(setting(
+                            "Auto Save",
+                            "Save named files automatically after you stop typing.",
+                            toggle("Autosave", cfg.autosave_ms != 0, cx),
+                        ))
+                        .when(cfg.autosave_ms != 0, |r| {
+                            r.child(
+                                setting(
+                                    "Save Delay",
+                                    "Wait this long after the last change before saving.",
+                                    stepper("Delay", format!("{} ms", cfg.autosave_ms), cx),
+                                )
+                                .bg(rgb(0x11141b))
+                                .px_4(),
+                            )
+                        })
+                        .child(section("Notebooks"))
+                        .child(setting(
+                            "Minimap",
+                            "Show an overview of the notebook beside the cells.",
+                            toggle("Minimap", self.mini, cx),
+                        ))
+                        .child(setting(
+                            "Plot Style",
+                            "Style Matplotlib and Seaborn figures on the next run.",
+                            choose("Plot style", &cfg.plot_style, cx),
+                        ));
+                }
+                2 => {
+                    content =
+                        content
+                            .child(section("Explorer"))
+                            .child(setting(
+                                "Show Hidden Files",
+                                "Include dotfiles in the explorer and workspace search.",
+                                toggle("Hidden", cfg.hidden, cx),
+                            ))
+                            .child(setting(
+                                "Explorer Width",
+                                "Set the width of the project panel in pixels.",
+                                stepper("Explorer width", format!("{} px", cfg.left as u32), cx),
+                            ))
+                            .child(section("Open folders"))
+                            .when(self.project.roots.is_empty(), |r| {
+                                r.child(label("No folders open", DIM).pt_3())
+                            })
+                            .children(self.project.roots.iter().map(|root| {
+                                label(root.display().to_string(), FG).pt_3().truncate()
+                            }));
+                }
+                3 => {
+                    let shell = if cfg.shell.is_empty() {
+                        "Login shell"
+                    } else {
+                        &cfg.shell
+                    };
+                    content = content
+                        .child(section("Sessions"))
+                        .child(setting(
+                            "Default Shell",
+                            "Start new terminal sessions with this shell.",
+                            choose("Terminal shell", shell, cx),
+                        ))
+                        .child(setting(
+                            "Scrollback",
+                            "The number of lines to keep in each new session.",
+                            stepper("Scrollback", cfg.scrollback.to_string(), cx),
+                        ))
+                        .child(section("Layout"))
+                        .child(setting(
+                            "Panel Height",
+                            "The height of the docked terminal in pixels.",
+                            stepper("Height", format!("{} px", cfg.terminal_height as u32), cx),
+                        ));
+                }
+                4 => {
+                    content = content
+                        .child(section("Recording"))
+                        .child(setting(
+                            "Operations",
+                            "Limit the number of operations in each recording.",
+                            stepper("Events", cfg.trace_ops.to_string(), cx),
+                        ))
+                        .child(setting(
+                            "Snapshot Budget",
+                            "Limit memory reserved for snapshots per recording.",
+                            stepper("Memory", format!("{} MiB", cfg.trace_mb), cx),
+                        ));
+                }
+                _ => {
+                    content = content.child(section("Default shortcuts"));
+                    let filter = BINDINGS
+                        .iter()
+                        .any(|(name, keys)| binding_match(name, keys, &query));
+                    for &(name, keys) in BINDINGS {
+                        if filter && !binding_match(name, keys, &query) {
+                            continue;
+                        }
+                        content = content.child(
+                            row()
+                                .flex_none()
+                                .h(px(38.))
+                                .border_b_1()
+                                .border_color(rgb(EDGE))
+                                .child(name)
+                                .child(div().flex_1())
+                                .child(label(keys, DIM).text_size(px(12.))),
+                        );
+                    }
+                }
+            }
+        }
+        let toolbar = row()
+            .pt_5()
+            .pb_5()
+            .flex_none()
             .gap_2()
             .child(
+                label("User", BLUE)
+                    .bg(rgb(0x0b304d))
+                    .px_1()
+                    .py(px(2.))
+                    .rounded(px(4.)),
+            )
+            .child("AXON")
+            .child(div().flex_1())
+            .child(
+                hit("edit-settings-file")
+                    .py(px(2.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(rgb(EDGE))
+                    .child(if changed {
+                        "Apply and edit settings.toml"
+                    } else {
+                        "Edit in settings.toml"
+                    })
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        s.finish_settings("OK", w, cx);
+                        if s.prefs.is_none() {
+                            s.open(home().join("settings.toml"), cx);
+                        }
+                    })),
+            );
+        let action = |cmd: &'static str| {
+            let enabled = cmd != "Apply" || changed;
+            field()
+                .id(format!("pref-{cmd}"))
+                .justify_center()
+                .w(px(74.))
+                .when(!enabled, |b| b.opacity(0.45))
+                .when(cmd == "OK", |b| {
+                    b.bg(rgb(0x123c5c))
+                        .border_color(rgb(0x285274))
+                        .text_color(rgb(0x9bd5ff))
+                })
+                .when(enabled, |b| {
+                    b.cursor_pointer()
+                        .hover(|r| r.border_color(rgb(DIM)))
+                        .on_click(cx.listener(move |s, _, w, cx| s.finish_settings(cmd, w, cx)))
+                })
+                .child(cmd)
+        };
+        let pane = col()
+            .h_full()
+            .flex_1()
+            .px(px(if compact { 16. } else { 32. }))
+            .child(toolbar)
+            .child(
+                label(
+                    if matches.is_empty() {
+                        "No matching settings"
+                    } else {
+                        PAGES[prefs.page].0
+                    },
+                    FG,
+                )
+                .text_size(px(16.))
+                .pt_1()
+                .flex_none(),
+            )
+            .child(content)
+            .child(
                 row()
-                    .mb_1()
-                    .child(title(PAGES[prefs.page].0).text_size(px(18.)))
-                    .child(div().flex_1())
-                    .when(prefs.page != 5, |r| {
+                    .border_t_1()
+                    .border_color(rgb(EDGE))
+                    .h(px(51.))
+                    .flex_none()
+                    .gap_2()
+                    .when(prefs.page != 5 && !matches.is_empty(), |r| {
                         r.child(
                             hit("pref-default")
-                                .child(icon("rotate-ccw", p.sub))
-                                .child(label("Reset page", p.sub).text_size(px(12.)))
+                                .px_1()
+                                .child(label("Reset page", DIM).text_size(px(12.)))
                                 .on_click(
                                     cx.listener(|s, _, w, cx| s.adjust("Reset page", 1, w, cx)),
                                 ),
                         )
-                    }),
+                    })
+                    .child(
+                        label(self.message.clone(), DIM)
+                            .text_size(px(11.))
+                            .truncate()
+                            .flex_1(),
+                    )
+                    .child(action("Cancel"))
+                    .child(action("Apply"))
+                    .child(action("OK")),
             );
-        match prefs.page {
-            0 => {
-                let mut themes = row().gap_2().flex_none();
-                for name in theme::THEMES {
-                    let scheme = theme::Palette::named(name);
-                    let active = name == cfg.theme;
-                    let mut swatches = row()
-                        .gap_1()
-                        .p_2()
-                        .bg(rgb(scheme.paper))
-                        .rounded(px(6.))
-                        .justify_between();
-                    for color in [
-                        scheme.purple,
-                        scheme.blue,
-                        scheme.cyan,
-                        scheme.green,
-                        scheme.number,
-                    ] {
-                        swatches = swatches
-                            .child(div().flex_1().h(px(16.)).rounded(px(4.)).bg(rgb(color)));
-                    }
-                    themes = themes.child(
-                        col()
-                            .id(name)
-                            .flex_1()
-                            .rounded(px(11.))
-                            .p_2()
-                            .gap_2()
-                            .bg(rgb(scheme.bg))
-                            .border_1()
-                            .border_color(rgb(if active { p.accent } else { p.border }))
-                            .cursor_pointer()
-                            .hover(|r| r.border_color(rgb(p.accent)))
-                            .child(swatches)
-                            .child(
-                                row()
-                                    .px_1()
-                                    .child(
-                                        label(name, scheme.text)
-                                            .text_size(px(12.))
-                                            .truncate()
-                                            .flex_1(),
-                                    )
-                                    .when(active, |r| r.child(icon("circle-check", p.accent))),
-                            )
-                            .on_click(cx.listener(move |s, _, w, cx| {
-                                s.appearance("Color theme", name.to_string(), w, cx)
-                            })),
-                    );
-                }
-                let token =
-                    |text: &'static str, key: &str| label(text, theme::token_color(cfg, key));
-                let preview = col()
-                    .rounded(px(cfg.cell_radius))
-                    .bg(rgb(p.side))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .px_3()
-                    .py_2()
+        let modal = col()
+            .rounded(px(13.))
+            .overflow_hidden()
+            .border_1()
+            .border_color(rgb(0x45474c))
+            .shadow_lg()
+            .bg(rgb(BG))
+            .font_family(theme::FONT)
+            .text_size(px(13.))
+            .text_color(rgb(FG))
+            .w(px((f32::from(dims.width) - 36.).clamp(320., 886.)))
+            .h(px((f32::from(dims.height) - 48.).clamp(280., 726.)))
+            .child(
+                row()
+                    .bg(rgb(0x303237))
+                    .h(px(32.))
                     .flex_none()
-                    .font_family(cfg.font_family.clone())
-                    .text_size(px(cfg.font_size.min(22.)))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
+                    .pl_3()
+                    .pr_1()
+                    .child(label("Settings", FG).text_size(px(12.)))
+                    .child(div().flex_1())
                     .child(
-                        row()
-                            .gap_0()
-                            .child(token("def ", "keyword"))
-                            .child(token("forward", "function"))
-                            .child("(x, w):"),
-                    )
-                    .child(
-                        row()
-                            .gap_0()
-                            .pl_5()
-                            .child(token("return ", "keyword"))
-                            .child("x ")
-                            .child(token("@", "operator"))
-                            .child(" w ")
-                            .child(token("+ ", "operator"))
-                            .child(token("0.1", "number")),
-                    );
-                content = content
-                    .child(themes)
-                    .child(preview)
-                    .child(setting("Font family", "Editor and terminal").child(choose(
-                        "Font family",
-                        &cfg.font_family,
-                        cx,
-                    )))
-                    .child(line())
-                    .child(setting("Font size", "Measured in pixels").child(stepper(
-                        "Font size",
-                        format!("{} px", cfg.font_size),
-                        cx,
-                    )))
-                    .child(line())
-                    .child(
-                        setting("Cell corners", "Set to zero for square cells").child(stepper(
-                            "Corners",
-                            format!("{} px", cfg.cell_radius),
-                            cx,
-                        )),
-                    )
-                    .child(line())
-                    .child(
-                        setting("Syntax colors", "Overrides follow you across themes")
-                            .child(choose("Syntax colors", "Customize", cx)),
-                    );
-            }
-            1 => {
-                content =
-                    content
-                        .child(
-                            setting("Plot style", "Matplotlib and Seaborn · next run")
-                                .child(choose("Plot style", &cfg.plot_style, cx)),
-                        )
-                        .child(line())
-                        .child(
-                            setting("Word wrap", "Wrap long lines in the editor")
-                                .child(switch("Wrap", cfg.wrap, cx)),
-                        )
-                        .child(line())
-                        .child(
-                            setting("Notebook minimap", "Show a scrollable outline beside cells")
-                                .child(switch("Minimap", self.mini, cx)),
-                        )
-                        .child(line())
-                        .child(
-                            setting("Auto save", "Update named files after editing stops")
-                                .child(switch("Autosave", cfg.autosave_ms != 0, cx)),
-                        )
-                        .when(cfg.autosave_ms != 0, |r| {
-                            r.child(
-                                setting("Save delay", "Time since the last edit").child(stepper(
-                                    "Delay",
-                                    format!("{} ms", cfg.autosave_ms),
-                                    cx,
-                                )),
-                            )
-                        });
-            }
-            2 => {
-                content = content
-                    .child(
-                        setting(
-                            "Show hidden files",
-                            "Include dotfiles in the tree and searches",
-                        )
-                        .child(switch("Hidden", cfg.hidden, cx)),
-                    )
-                    .child(line())
-                    .child(
-                        setting("Explorer width", "Initial width of the project panel").child(
-                            stepper("Explorer width", format!("{} px", cfg.left as u32), cx),
-                        ),
-                    )
-                    .child(line())
-                    .child(title("Open folders"))
-                    .children(self.project.roots.iter().map(|root| {
-                        row()
-                            .gap_2()
-                            .child(icon("folder-open", p.gold))
-                            .child(label(root.display().to_string(), p.sub).truncate())
-                    }))
-            }
-            3 => {
-                content =
-                    content
-                        .child(
-                            setting("Default shell", "Applies to new sessions").child(choose(
-                                "Terminal shell",
-                                if cfg.shell.is_empty() {
-                                    "Login shell"
-                                } else {
-                                    &cfg.shell
-                                },
-                                cx,
-                            )),
-                        )
-                        .child(line())
-                        .child(
-                            setting("Panel height", "Height when the terminal is docked").child(
-                                stepper("Height", format!("{} px", cfg.terminal_height as u32), cx),
+                        hit("pref-close")
+                            .child(icon("x", FG).size(px(13.)))
+                            .on_click(
+                                cx.listener(|s, _, w, cx| s.finish_settings("Cancel", w, cx)),
                             ),
-                        )
-                        .child(line())
-                        .child(
-                            setting("Scrollback", "Lines retained in each new session")
-                                .child(stepper("Scrollback", cfg.scrollback.to_string(), cx)),
-                        )
-            }
-            4 => {
-                content = content
-                    .child(
-                        setting("Recorded operations", "Maximum events per recording")
-                            .child(stepper("Events", cfg.trace_ops.to_string(), cx)),
-                    )
-                    .child(line())
-                    .child(
-                        setting("Snapshot budget", "Estimated storage per recording")
-                            .child(stepper("Memory", format!("{} MiB", cfg.trace_mb), cx)),
-                    )
-            }
-            _ => {
-                content = content.child(label("Workspace shortcuts", p.sub));
-                for (name, keys) in [
-                    ("Open folder", "Ctrl K   Ctrl O"),
-                    ("Open file", "Ctrl O"),
-                    ("Focus explorer", "Ctrl Shift E"),
-                    ("Quick open", "Ctrl P"),
-                    ("Search in files", "Ctrl Shift F"),
-                    ("Toggle sidebar", "Ctrl B"),
-                    ("Rename item", "F2"),
-                    ("Move to Trash", "Delete"),
-                    ("Next / previous tab", "Ctrl Tab  /  Ctrl Shift Tab"),
-                    ("Reopen tab", "Ctrl Shift T"),
-                    ("Save all", "Ctrl K   S"),
-                    ("Keyboard shortcuts", "Ctrl K   Ctrl S"),
-                    ("Terminal", "Ctrl `"),
-                    ("Settings", "Ctrl ,"),
-                    ("Format", "Ctrl Shift I"),
-                    ("Run cell", "Ctrl Enter"),
-                    ("Visualize", "Ctrl Shift V"),
-                ] {
-                    content = content.child(
-                        row()
-                            .flex_none()
-                            .h(px(29.))
-                            .child(name)
-                            .child(div().flex_1())
-                            .child(
-                                label(keys, p.accent)
-                                    .rounded(px(6.))
-                                    .bg(rgb(p.raised))
-                                    .px_2()
-                                    .py_1()
-                                    .text_size(px(12.)),
-                            ),
-                    );
-                }
-            }
-        }
-        let action = |cmd: &'static str| {
-            hit(format!("preferences-{cmd}"))
-                .px_4()
-                .h(px(31.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(rgb(p.border))
-                .when(cmd == "OK", |b| b.bg(rgb(p.accent)).text_color(rgb(p.bg)))
-                .child(cmd)
-                .on_click(cx.listener(move |s, _, w, cx| s.finish_settings(cmd, w, cx)))
-        };
-        let dims = w.viewport_size();
-        let modal =
-            col()
-                .rounded(px(18.))
-                .overflow_hidden()
-                .border_1()
-                .border_color(rgb(p.border))
-                .shadow_lg()
-                .bg(rgb(p.paper))
-                .w(px((f32::from(dims.width) - 54.).clamp(320., 824.)))
-                .h(px((f32::from(dims.height) - 62.).clamp(280., 620.)))
-                .child(
-                    row()
-                        .px_4()
-                        .h(px(48.))
-                        .gap_2()
-                        .flex_none()
-                        .child(icon("settings", p.accent))
-                        .child(title("Settings"))
-                        .child(div().flex_1())
-                        .child(hit("preferences-close").child(icon("x", p.sub)).on_click(
-                            cx.listener(|s, _, w, cx| s.finish_settings("Cancel", w, cx)),
-                        )),
-                )
-                .child(line())
-                .child(row().gap_0().flex_1().min_h_0().child(nav).child(content))
-                .child(line())
-                .child(
-                    row()
-                        .h(px(56.))
-                        .px_4()
-                        .flex_none()
-                        .gap_2()
-                        .child(label(self.message.clone(), p.sub).truncate().flex_1())
-                        .child(action("Cancel"))
-                        .child(action("Apply"))
-                        .child(action("OK")),
-                );
+                    ),
+            )
+            .child(row().gap_0().flex_1().min_h_0().child(nav).child(pane));
         div()
             .absolute()
             .inset_0()
             .occlude()
-            .bg(rgba(0x0405109c))
+            .bg(rgba(0x04051099))
             .flex()
             .items_center()
             .justify_center()
             .child(modal)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn search_matches_commands_and_settings() {
+        assert_eq!(super::pages("font family"), [0]);
+        assert_eq!(super::pages("open folder"), [5]);
+        assert!(super::pages("xyz123").is_empty());
+        assert_eq!(super::pages(""), [0, 1, 2, 3, 4, 5]);
     }
 }

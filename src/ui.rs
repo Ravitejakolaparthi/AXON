@@ -167,6 +167,13 @@ impl Axon {
                 .child(btn("Insert below", "plus", "", palette().sub))
                 .child(btn("Delete", "trash", "", palette().sub));
         }
+        if c.kind() == "markdown" && !folded {
+            head = head.child(if active && t.editing {
+                btn("Command mode", "check", "Preview", palette().green)
+            } else {
+                btn("Edit", "pencil", "Edit", palette().sub)
+            });
+        }
         if !c.outputs().is_empty() {
             head = head.child(btn(
                 "Fold output",
@@ -209,6 +216,10 @@ impl Axon {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, e: &MouseDownEvent, w, cx| {
+                    // Child editors own caret placement, selection and keyboard focus.
+                    if w.default_prevented() {
+                        return;
+                    }
                     let t = s.current();
                     if e.modifiers.shift {
                         t.anchor = Some(t.anchor.unwrap_or(t.current))
@@ -240,6 +251,7 @@ impl Axon {
                 .px_3(),
             );
         } else if c.kind() == "markdown" && !(active && t.editing) {
+            let empty = c.source().trim().is_empty();
             card = card.child(
                 div()
                     .id(format!("md{i}"))
@@ -248,25 +260,65 @@ impl Axon {
                     .text_size(px(15.))
                     .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
                         s.current().current = i;
-                        if e.click_count() >= 2 {
+                        if empty || e.click_count() >= 2 {
+                            cx.stop_propagation();
                             s.action("Edit", w, cx)
                         }
                     }))
-                    .child(self.markdown(&k, &c.source(), &c.data["attachments"], cx)),
+                    .child(if empty {
+                        label("Write Markdown…", palette().sub)
+                            .cursor_text()
+                            .into_any_element()
+                    } else {
+                        self.markdown_cell(&c, cx)
+                    }),
             )
         } else {
             let lines = c.source().split('\n').count().clamp(1, 36);
-            let height =
-                px(lines as f32 * self.settings.font_size * self.settings.line_height + 16.);
+            let height = px(lines.max(if c.kind() == "markdown" { 3 } else { 1 }) as f32
+                * self.settings.font_size
+                * self.settings.line_height
+                + 16.);
             let e = self.ensure_editor(i, w, cx).unwrap();
             card = card.child(
-                div().px_2().child(
-                    Editor::new(&e)
-                        .appearance(false)
-                        .bordered(false)
-                        .text_size(px(self.settings.font_size))
-                        .h(height),
-                ),
+                div()
+                    .id(format!("source-{}", c.key))
+                    // GPUI dispatches bound editor actions before raw key listeners.
+                    // Keep plain Enter in the editor and route execution to the notebook.
+                    .capture_action(cx.listener(|s, enter: &component::input::Enter, w, cx| {
+                        if enter.shift {
+                            s.shortcut("shift-enter", "Advance", w, cx);
+                        } else if enter.secondary {
+                            s.shortcut("ctrl-enter", "Run", w, cx);
+                        }
+                    }))
+                    .capture_action(cx.listener(|s, _: &component::input::Escape, w, cx| {
+                        s.shortcut("escape", "Command mode", w, cx);
+                    }))
+                    .px_2()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |s, _, w, cx| {
+                            cx.stop_propagation();
+                            let t = s.current();
+                            t.anchor = None;
+                            t.current = i;
+                            t.editing = true;
+                            if let Some(editor) = t.editors.get(&t.book.cells[i].key)
+                                && !editor.focus_handle(cx).is_focused(w)
+                            {
+                                editor.update(cx, |e, cx| e.focus(w, cx));
+                            }
+                            cx.notify()
+                        }),
+                    )
+                    .child(
+                        Editor::new(&e)
+                            .appearance(false)
+                            .bordered(false)
+                            .text_size(px(self.settings.font_size))
+                            .h(height),
+                    ),
             );
         }
         if !hide && !c.outputs().is_empty() {
@@ -338,8 +390,9 @@ impl Axon {
                                 .pl(px(depth as f32 * 9.))
                                 .child(label(format!("H{depth}"), palette().purple))
                                 .child(name)
-                                .on_click(cx.listener(move |s, _, _, cx| {
+                                .on_click(cx.listener(move |s, _, w, cx| {
                                     s.current().jump(i);
+                                    s.focus.focus(w, cx);
                                     cx.notify()
                                 })),
                         )
@@ -418,8 +471,9 @@ impl Axon {
                     area = area.child(
                         hit(format!("issue-{i}"))
                             .child(label(lines(&issue["label"]), palette().gold))
-                            .on_click(cx.listener(move |s, _, _, cx| {
+                            .on_click(cx.listener(move |s, _, w, cx| {
                                 s.current().jump(idx);
+                                s.focus.focus(w, cx);
                                 cx.notify()
                             })),
                     );
@@ -503,12 +557,13 @@ impl Axon {
                 (lines, status, !c.outputs().is_empty(), i == t.current)
             })
             .collect::<Vec<_>>();
-        let go = move |s: &mut Self, y: Pixels, cx: &mut Context<Self>| {
+        let go = move |s: &mut Self, y: Pixels, w: &mut Window, cx: &mut Context<Self>| {
             let bounds = s.tab().list.viewport_bounds();
             let f = ((y - bounds.origin.y) / bounds.size.height).clamp(0., 0.9999);
             let idx = (n as f32 * f) as usize;
             if let Some(&i) = s.tab().visible.get(idx) {
                 s.current().jump(i);
+                s.focus.focus(w, cx);
                 cx.notify()
             }
         };
@@ -548,11 +603,11 @@ impl Axon {
             .border_color(rgb(palette().border))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |s, e: &MouseDownEvent, _, cx| go(s, e.position.y, cx)),
+                cx.listener(move |s, e: &MouseDownEvent, w, cx| go(s, e.position.y, w, cx)),
             )
-            .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, w, cx| {
                 if e.pressed_button == Some(MouseButton::Left) {
-                    go(s, e.position.y, cx)
+                    go(s, e.position.y, w, cx)
                 }
             }))
             .child(
@@ -663,6 +718,7 @@ impl Render for Axon {
         // An asynchronous file open can replace an editor that still holds focus.
         if self.rendered_tab != self.tab().id {
             self.rendered_tab = self.tab().id;
+            self.prime_markdown(cx);
             if self.dialog.is_none()
                 && self.prefs.is_none()
                 && !self.envs.open
