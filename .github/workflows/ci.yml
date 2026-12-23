@@ -1,0 +1,17 @@
+name: Linux checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    env:
+      CARGO_BUILD_JOBS: 3
+    steps:
+      - name: Install build tools in the disposable container
+        run: pacman -Syu --noconfirm --needed git rust clang pkgconf uv libxkbcommon-x11 libxcb wayland fontconfig vulkan-icd-loader openssl
+      - uses: actions/checkout@v4
+      - run: ./scripts/setup.sh
+      - run: ./scripts/test.sh
+      - run: ./scripts/build.sh

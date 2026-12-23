@@ -48,6 +48,7 @@ class Bridge:
         self.signals = Queue(16)
         self.dead = threading.Event()
         self.km = None
+        self.client = None
         self.directory = None
         self.loaded = False
         self.cancel = False
@@ -97,7 +98,12 @@ class Bridge:
             connection_file=base + "/connection.json",
             cache_ports=False,
         )
-        self.km.kernel_spec.argv = [
+        spec = self.km.kernel_spec
+        if spec is None:
+            raise RuntimeError(
+                "No Python kernelspec available in the AXON bridge environment."
+            )
+        spec.argv = [
             python,
             "-m",
             "ipykernel_launcher",
@@ -118,20 +124,22 @@ class Bridge:
         self.execute(
             "import importlib.util as _au\nif _au.find_spec('matplotlib'):\n get_ipython().run_line_magic('matplotlib','inline')\ndel _au"
         )
-        emit("ready", pid=self.km.provisioner.pid)
+        emit("ready", pid=getattr(self.km.provisioner, "pid", None))
 
     def close(self):
-        if self.km:
+        km, client, directory = self.km, self.client, self.directory
+        self.km = self.client = self.directory = None
+        self.loaded = False
+        try:
+            if client is not None:
+                client.stop_channels()
+        finally:
             try:
-                if getattr(self, "client", None):
-                    self.client.stop_channels()
-                if self.km.has_kernel:
-                    self.km.shutdown_kernel(now=True)
+                if km is not None and km.has_kernel:
+                    km.shutdown_kernel(now=True)
             finally:
-                self.directory.cleanup()
-                self.km = None
-                self.client = None
-                self.loaded = False
+                if directory is not None:
+                    directory.cleanup()
 
     def signal(self):
         if self.dead.is_set():
@@ -139,7 +147,7 @@ class Bridge:
         while not self.signals.empty():
             m = self.signals.get_nowait()
             if m["cmd"] == "input":
-                if self.km:
+                if self.client is not None:
                     self.client.input(m["text"])
             else:
                 while not self.work.empty():
@@ -152,7 +160,9 @@ class Bridge:
                 emit("cancelled")
 
     def execute(self, code, key=None):
-        c = self.client
+        c, km = self.client, self.km
+        if c is None or km is None:
+            raise RuntimeError("Kernel is not connected. Run again to restart.")
         internal = key is None
         mid = c.execute(
             code,
@@ -172,7 +182,7 @@ class Bridge:
             self.signal()
             if time.monotonic() - check > 0.4:
                 check = time.monotonic()
-                if not self.km.is_alive():
+                if not km.is_alive():
                     raise RuntimeError(
                         "Kernel exited. Run again to start a fresh kernel."
                     )
@@ -253,7 +263,12 @@ class Bridge:
             reply = self.execute(m["code"], key)
         finally:
             duration = time.perf_counter() - start
-            if tracing and self.km.is_alive() and not self.dead.is_set():
+            if (
+                tracing
+                and self.km is not None
+                and self.km.is_alive()
+                and not self.dead.is_set()
+            ):
                 emit("lens", key=key, data=self.lens({"cmd": "end"}))
         emit(
             "done",

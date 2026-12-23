@@ -452,7 +452,7 @@ def begin(ns, m):
                     ref, index = self.producer.get(id(t), (None, None))
                     if ref and ref() is t and index not in parents:
                         parents.append(index)
-                event = dict(
+                event: dict[str, object] = dict(
                     op=name,
                     phase=phase,
                     parents=parents,
@@ -588,6 +588,8 @@ def begin(ns, m):
 
 def end(ns):
     global _active
+    if _active is None:
+        raise ValueError("No recording is active")
     trace, mode = _active
     _active = None
     try:

@@ -1,15 +1,34 @@
 # AXON engineering roadmap
 
-Track individual acceptance checks in PROGRESS.md. A phase stays open while work remains.
+A checked task describes a delivered path. Remaining work under each phase includes acceptance checks that have not been demonstrated.
 
-- [x] 0. Verify locked GPUI/editor compatibility, kernel messaging and dispatch tracing on Arch.
-- [x] 1. Build native window, tabs, sidebar, inspector, command palette and TOML settings.
-- [ ] 2. Preserve nbformat 4 fields, atomic saves, recovery, history, virtual cells and section folding.
-- [ ] 3. Isolate per-tab kernels, route correlated messages, support input, interruption, restart and MIME output.
-- [ ] 4. Integrate syntax, Markdown, math, outline, minimap, notebook language intelligence and Ruff.
-- [ ] 5. Inspect variables safely, compute bounded tensor summaries and interactive slices.
-- [ ] 6. Observe manual and module networks, draw dependencies, weights and tensor flow.
-- [ ] 7. Capture forward, backward and updates with immutable snapshots and replay controls.
-- [ ] 8. Chart loss, norms, distributions and configurable diagnostic warnings.
-- [ ] 9. Benchmark startup, idle use and 1000-cell files. Check trace limits and cleanup.
-- [ ] 10. Ship examples, local installer, Arch recipe, CI and reproducible development report.
+## 0–1 · Native foundation
+
+- [x] Pin upstream GPUI through GPUI Kit, compile on Arch, verify IPC, dispatch and native windows.
+- [x] Add tabs, explorer, outline, status, resizable side panels, commands, settings and Zen.
+- [ ] Add a theme picker, configurable layouts for all edge panels and more accessible controls.
+
+## 2–4 · Editor and notebooks
+
+- [x] Implement v4 document round trips, atomic saves, conflict checks, recovery, cell operations, folding, session files and a variable-height list.
+- [x] Integrate Python environment selection, queues, standard Jupyter outputs, stream handling, stdin, plots, kernel lifecycle and crash recovery.
+- [x] Add native Markdown, equations, a minimap, Tree-sitter, Ruff and notebook-wide Jedi requests.
+- [ ] Exercise concurrent saves and simulated power loss. Add recovery diffing and file reload.
+- [ ] Handle multiple headings in a single cell, recursive directory expansion, optimized rich tables, widgets, broad SVG and more math syntax.
+- [ ] Add continuously updated LSP diagnostics, hover, typed completion filtering, multi-cursor workflows, richer search and full syntax-coloured minimap tokens.
+
+## 5–8 · Neural Lens
+
+- [x] Measure tensors and arrays, slice by axis, inspect gradients, pin measurements and export previews.
+- [x] Traverse module hierarchies and autograd dependencies. Capture real manual, module and optimizer execution.
+- [x] Add recorded flow and dependency views, step, seek, play, speed presets, metrics, formulas and warnings.
+- [ ] Add graph layout across entire traces, source mapping, alias and multi-output tracking, neuron selection, animated transitions and detailed operation lessons.
+- [ ] Add iteration and layer filters, in-flight cancellation, persistent runs, named validation metrics and per-unit longitudinal diagnostics.
+- [ ] Validate ROCm and CUDA, mixed precision, distributed, fused, compiled and memory-constrained workloads.
+
+## 9–10 · Quality and release
+
+- [x] Test 1,200-cell files, measure first frame and idle resource use separately, bound queues and snapshots and evict untouched editors.
+- [x] Build and exercise a native release, ship examples, local installer, Linux archive tooling, desktop files, an Arch packaging recipe and CI definition.
+- [ ] Reach 60 FPS throughout a long scroll, measure cold-cache startup, add soak tests, profile foreground data work and reduce large-output memory use.
+- [ ] Verify clean machines, the hosted pipeline, long-running sessions, multiple displays, keyboard layouts, accessibility and safe packaging upgrades.

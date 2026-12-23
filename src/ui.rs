@@ -22,6 +22,7 @@ pub fn icon(name: &str, color: u32) -> Svg {
     svg()
         .path(format!("icons/{name}.svg"))
         .size(px(15.))
+        .flex_none()
         .text_color(rgb(color))
 }
 pub fn label(text: impl Into<SharedString>, color: u32) -> Div {
@@ -864,6 +865,12 @@ impl Render for Axon {
                 format!("Ln {}   Col {}", p.line + 1, p.character + 1)
             })
             .unwrap_or_default();
+        let python_label = if t.python.chars().count() > 46 {
+            let suffix = t.python.chars().rev().take(43).collect::<String>();
+            format!("…{}", suffix.chars().rev().collect::<String>())
+        } else {
+            t.python.clone()
+        };
         let status = row()
             .h(px(27.))
             .flex_none()
@@ -883,7 +890,7 @@ impl Render for Axon {
                 },
             ))
             .child(
-                button("Python environment", "terminal", &t.python, SUB, cx)
+                button("Python environment", "terminal", &python_label, SUB, cx)
                     .max_w(px(330.))
                     .overflow_hidden(),
             )

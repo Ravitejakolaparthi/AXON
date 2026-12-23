@@ -1,2 +1,88 @@
 # AXON
-IDE for Jupiter notebooks
+
+**Write. Execute. Visualize. Understand.**
+
+AXON is a native Linux notebook editor for Python and PyTorch. It runs a local Jupyter kernel per active notebook. Neural Lens can record a training step, show its tensor operations and play back stored values.
+
+This is an early development release. Read [the development report](PROGRESS.md) for the measured limits, compatibility and unfinished features. The [roadmap](ROADMAP.md) tracks follow-up work.
+
+## Start from this checkout
+
+From the repository root on Linux, run the following. The setup script creates a private Python environment and fetches development dependencies. It installs CPU PyTorch by default. All scripts are executable from Fish or Bash.
+
+```sh
+./scripts/setup.sh
+cargo run --release -- examples/makemore.ipynb
+```
+
+To use an existing PyTorch environment, run `env AXON_TORCH=skip ./scripts/setup.sh` and select that environment in the status bar. Plain notebooks work without torch. The Lens tests require it.
+
+The other entry points are `cargo run --release`, `./scripts/dev.sh`, `./scripts/build.sh`, and `target/release/axon /path/to/workspace`. Use one path at a time. With no argument AXON restores saved paths from the previous session. Opening a notebook does not run its cells. Treat **Run**, **Visualize**, **Inspect run**, **Run dependents** and **Evaluate expression** as local code execution. Run only notebooks and interpreters you trust.
+
+### Arch Linux prerequisites
+
+Use a current Rust toolchain with Cargo, rustfmt and Clippy, plus uv. The native build needs a C/C++ toolchain, pkg-config, Clang, fontconfig, libxcb, libxkbcommon with X11 support, Wayland and OpenSSL. Install a Vulkan loader and GPU driver. The expected Arch package names include `base-devel rust clang pkgconf uv fontconfig libxcb libxkbcommon-x11 wayland openssl vulkan-icd-loader`. Radeon users normally use `vulkan-radeon`. Install a monospace font such as Noto Sans Mono or JetBrains Mono. Check [Zed GPUI](https://gpui.rs/) and the [GPUI Kit repository](https://github.com/longbridge/gpui-kit) if your distribution differs.
+
+The tested interpreter is CPython 3.13. The bridge uses jupyter_client and the selected interpreter needs ipykernel. Install NumPy, Matplotlib, pandas and PyTorch in that interpreter as needed. The setup script chooses Python 3.13 via uv. Set `AXON_PYTHON_VERSION` before first setup to request a different supported interpreter. Development dependencies live under `.venv`. No activation is required.
+
+### Install or use the binary bundle
+
+- `./scripts/install.sh` builds and installs under `~/.local`, including a separate virtual environment in `share/axon/venv`. Put `~/.local/bin` on your desktop session's PATH. Choose an alternate user-owned location with `PREFIX`.
+- For the **Linux archive**, extract it, enter `axon-linux-x86_64`, run `./setup-runtime.sh` once, then `./bin/axon share/axon/examples/mlp.ipynb`. The archive needs compatible Linux system libraries and uv for setup. The native program embeds the bridge sources. Keep its directory structure intact after setup.
+- The [Arch PKGBUILD](packaging/arch/PKGBUILD) builds from the checkout. Run `makepkg` inside `packaging/arch`. The package uses system Python unless `AXON_PYTHON` points to a separate bridge environment. Install it with your usual package manager. The package does not install PyTorch.
+- To uninstall a user installation, remove the AXON-specific files under the chosen prefix. These are `bin/axon`, `share/applications/axon.desktop`, `share/icons/hicolor/scalable/apps/axon.svg`, `share/licenses/axon` and `share/axon`. Save any edited example notebooks before removing that directory. For an Arch package, uninstall `axon` with your package manager. Leave `~/.config/axon` intact until any recovery files have been checked.
+
+## First recorded step
+
+1. Open a **copy** of [Makemore](examples/makemore.ipynb). Autosave includes outputs, so a run can modify the file.
+2. Select the first code cell. Click **Visualize** or press **Ctrl+Shift+V**. That executes the cell once. Prefer one training step per cell. A recording limit stops capture, while Python continues until completion or interruption.
+3. In **Flow**, click an operation, scrub, or step. **Graph** shows its recorded producers and consumers. Click **update** to examine a parameter before and after an in-place write. **Metrics** uses a scalar tensor named `loss` when available. The backward pass computes gradients. The manual update loop changes the parameters.
+4. Click the boxes icon on the left, then select `W1`. Try **Show gradient**, **Histogram**, and **Grid**. Use the axis controls for higher ranks. Select `loss` to browse its autograd dependencies. Select an identifier and press **Ctrl+I** to inspect it directly. Complex expressions require the explicit **Evaluate expression** command.
+5. For [the Sequential example](examples/mlp.ipynb), run setup normally first. Visualize the training cell, then inspect `model`. Hooks observe modules that already exist at capture start. **Inspect run** observes module activations and backward gradients. Normal execution does not install recorder hooks.
+
+Other examples cover [manual BatchNorm](examples/batchnorm.ipynb), [bigram counts and plots](examples/bigram.ipynb), [convolutions](examples/cnn.ipynb), and [attention](examples/transformer.ipynb).
+
+## Editor
+
+| Action | Shortcut |
+| --- | --- |
+| New, open, save, save a copy, close tab | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S, Ctrl+W |
+| Quick open, commands, sidebar, settings | Ctrl+P, Ctrl+Shift+P, Ctrl+B, Ctrl+, |
+| Execute, advance, insert below and advance | Ctrl+Enter, Shift+Enter, Alt+Enter |
+| Inspect, visualize | Ctrl+I, Ctrl+Shift+V |
+| Find a matching cell, replace all across cells | Ctrl+F, Ctrl+H |
+| Complete, documentation, definition, format | Ctrl+Space, Shift+F1, F12, Ctrl+Shift+F |
+| Toggle cell comments, undo, redo | Ctrl+/, Ctrl+Z, Ctrl+Shift+Z |
+| Edit, command mode | Enter, Escape |
+| Move or extend cell selection in command mode | J / K, Shift+J / Shift+K |
+| Insert above or below, delete, undo cell operation | A / B, D D, Z |
+| Markdown or code in command mode | M / Y |
+
+Drag a cell's empty header area to reorder. Double-click Markdown to edit, then use Escape to render. The command palette also exposes split, merge, duplicate, raw cells, folding, diagnostics, run ranges, script export, stripped copies, recent files, recovery, and Zen mode. Use a unique filename for Save As and exports. Existing destinations are protected.
+
+### Environments and recovery
+
+Click the Python path on the status bar to select a discovered executable or enter an absolute path. Changing it drops that tab's current kernel. AXON discovers project virtual environments, common Conda locations and Python executable paths from kernelspecs. It uses the executable to launch ipykernel. Kernelspec wrapper arguments and non-Python kernels are unsupported.
+
+Settings, session data and recovery notebooks live under `~/.config/axon` or `AXON_HOME`. The settings command edits code font size. Edit the generated `settings.toml` and relaunch for other settings. Examples of accepted keys follow.
+
+```toml
+font_size = 14.0
+line_height = 1.5
+wrap = false
+autosave_ms = 1800
+trace_mb = 256
+trace_ops = 384
+minimap = 64.0
+primary = 0x8b9cff
+large_grad = 100.0
+small_grad = 0.0000001
+update_warning = 0.2
+
+[shortcuts]
+ctrl-alt-r = "Restart and run all"
+```
+
+Set `autosave_ms = 0` for recovery snapshots only. Unsaved tabs also use recovery snapshots. **Recover** lists saved copies. Use Save As to write the selected copy to a new file. The interval before the first snapshot is unprotected. If a file changes on disk, use Save As and reconcile it with the changed file. AXON refuses to replace a symlink.
+
+To diagnose a missing kernel, check that `/absolute/path/to/python -m ipykernel --version` works. Use `AXON_PYTHON` to override the bridge executable independently of a tab's kernel. Markdown math uses the bridge's Matplotlib. For testing, see [CONTRIBUTING.md](CONTRIBUTING.md).

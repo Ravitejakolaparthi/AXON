@@ -140,6 +140,17 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
                                 .status()
                                 .unwrap();
                             assert!(status.success());
+                            if let Some(python) = std::env::var_os("AXON_JUPYTER_TEST_PYTHON") {
+                                let status = std::process::Command::new(python)
+                                    .args(["-I", "-c", include_str!("../scripts/reopen.py")])
+                                    .arg(&path)
+                                    .status()
+                                    .unwrap();
+                                assert!(
+                                    status.success(),
+                                    "Jupyter Server could not reopen notebook"
+                                );
+                            }
                             t.tx = None;
                         }
                     }
