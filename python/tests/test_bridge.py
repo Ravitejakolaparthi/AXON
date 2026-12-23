@@ -89,3 +89,19 @@ def test_lens(kernel):
     assert len([e for e in data["trace"] if e["phase"] == "update"]) == 5
     send("inspect", name="W1", grad=True)
     assert until("lens")[-1]["data"]["object"]["shape"] == [30, 100]
+
+
+def test_no_auto_trace_and_output_messages(kernel):
+    send, until = kernel
+    send(code="import sys;print('_axon' in globals(), 'torch' in sys.modules)")
+    assert "False False" in str(until())
+    send(
+        code="from IPython.display import display, clear_output\na=display(1,display_id=True)\na.update(2)\nclear_output(wait=True)\nprint(3)"
+    )
+    events = until()
+    assert [e["output"]["output_type"] for e in events if e["event"] == "output"] == [
+        "display_data",
+        "update_display_data",
+        "clear_output",
+        "stream",
+    ]

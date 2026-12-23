@@ -164,6 +164,9 @@ class Bridge:
         reply = None
         idle = False
         result = None
+        remaining = 32 * 1024 * 1024
+        messages = 0
+        truncated = False
         check = time.monotonic()
         while not idle or reply is None:
             self.signal()
@@ -193,9 +196,29 @@ class Bridge:
             elif internal:
                 if kind == "display_data":
                     result = data["data"].get(MIME)
-            elif kind in OUTPUTS:
-                emit("output", key=key, output=dict(data, output_type=kind))
+            elif kind in OUTPUTS and not truncated:
+                messages += 1
+                remaining -= len(json.dumps(data))
+                if remaining < 0 or messages > 4096:
+                    truncated = True
+                    emit(
+                        "output",
+                        key=key,
+                        output={
+                            "output_type": "stream",
+                            "name": "stderr",
+                            "text": "\nAXON stopped capturing output at the 32 MiB or 4,096 message limit. Save larger results from Python.\n",
+                        },
+                    )
+                else:
+                    emit("output", key=key, output=dict(data, output_type=kind))
         if internal and reply["status"] != "ok":
+            if reply.get("ename") == "ModuleNotFoundError" and "torch" in reply.get(
+                "evalue", ""
+            ):
+                raise ValueError(
+                    "Neural Lens recording needs PyTorch. Choose a Python environment with torch installed or use Run."
+                )
             raise ValueError(reply.get("ename", "") + ": " + reply.get("evalue", ""))
         return result if internal else reply
 
@@ -213,7 +236,6 @@ class Bridge:
         if m["cmd"] != "run":
             emit("lens", key=key, data=self.lens(m))
             return
-        emit("busy", key=key)
         mode = m.get("mode", "normal")
         tracing = mode in ("visualize", "inspect")
         if tracing:
@@ -225,6 +247,7 @@ class Bridge:
                     budget=m.get("budget", 256),
                 )
             )
+        emit("busy", key=key, mode=mode)
         start = time.perf_counter()
         try:
             reply = self.execute(m["code"], key)
@@ -239,6 +262,11 @@ class Bridge:
             status=reply["status"],
             seconds=duration,
         )
+        if not self.cancel and m.get("watch") and mode == "normal":
+            try:
+                emit("lens", key=key, data=self.lens({"cmd": "inspect", **m["watch"]}))
+            except ValueError:
+                pass
         if not self.cancel and m.get("refresh"):
             emit("lens", key=key, data=self.lens({"cmd": "variables"}))
 

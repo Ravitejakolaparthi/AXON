@@ -19,6 +19,10 @@ impl Axon {
         let t = self.tab();
         let i = t.current;
         let Some(c) = t.book.cells.get(i) else { return };
+        if c.kind() != "code" {
+            self.message = "Select a code cell for Python tools".into();
+            return;
+        }
         let (id, rev) = (t.id, t.rev);
         let pos = t
             .editors
@@ -45,7 +49,7 @@ impl Axon {
                 .spawn(async move { analyze(input) })
                 .await;
             let _ = weak.update(cx, |s, cx| {
-                if s.tab().id != id || s.tab().rev != rev {
+                if s.tab().id != id || s.tab().rev != rev || s.tab().current != i {
                     return;
                 }
                 match result {

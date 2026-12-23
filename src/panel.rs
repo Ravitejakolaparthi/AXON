@@ -76,7 +76,7 @@ fn architecture(v: &V) -> String {
         .filter(|l| l["weight"]["rank"] == 2)
         .take(10)
     {
-        let w = &layer["weight"];
+        let w = layer.get("tile").unwrap_or(&layer["weight"]);
         let width = w["shape"][1].as_u64().unwrap_or(0) as usize;
         let rows = w["shape"][0].as_u64().unwrap_or(0) as usize;
         if width == 0 || rows == 0 {
@@ -234,32 +234,134 @@ fn formula(op: &str) -> &'static str {
         _ => "",
     }
 }
-impl Axon {
-    pub fn export_view(&mut self, cx: &mut Context<Self>) {
-        let l = &self.tab().lens;
-        let v = if l.page == 0 {
-            &l.object
-        } else if let Some(event) = l.trace.get(l.step) {
-            &event["output"]
-        } else {
-            return;
-        };
-        if !v["values"].is_array() && !v["layers"].is_array() {
-            self.message = "Select a tensor or model".into();
-            return;
+fn operands(e: &V) -> Vec<(String, &V)> {
+    let mut sources = vec![("Output".to_owned(), &e["output"])];
+    if let Some(inputs) = e["operands"].as_array() {
+        for (i, t) in inputs.iter().enumerate() {
+            sources.push((format!("Input {}", i + 1), t))
         }
-        let data = plot(v, l.view, l.scale);
+    }
+    for k in [
+        "before",
+        "gradient",
+        "momentum_buffer",
+        "exp_avg",
+        "exp_avg_sq",
+    ] {
+        if let Some(v) = e.get(k) {
+            sources.push((k.into(), v))
+        }
+    }
+    sources
+}
+fn png(svg: &str) -> anyhow::Result<Vec<u8>> {
+    let tree = resvg::usvg::Tree::from_str(svg, &Default::default())?;
+    let size = tree.size().to_int_size();
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height())
+        .ok_or_else(|| anyhow::anyhow!("Invalid dimensions"))?;
+    resvg::render(&tree, Default::default(), &mut pixmap.as_mut());
+    Ok(pixmap.encode_png()?)
+}
+fn graph_svg(l: &Lens) -> String {
+    let mut body = String::new();
+    let start = l.step.saturating_sub(12);
+    let end = (l.step + 14).min(l.trace.len());
+    for index in start..end {
+        let e = &l.trace[index];
+        let c = color(&lines(&e["phase"]));
+        let y = (index - start) * 36 + 17;
+        let op = lines(&e["op"])
+            .chars()
+            .filter(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
+            .take(22)
+            .collect::<String>();
+        let _ = write!(
+            body,
+            r##"<rect x="92" y="{}" width="220" height="26" rx="4" stroke="#{c:06x}" fill="{}"/><text x="99" y="{}" font-size="12" fill="#e6eaf0" font-family="monospace">#{}  {op}</text>"##,
+            y - 13,
+            if index == l.step {
+                "#343c57"
+            } else {
+                "#171a22"
+            },
+            y + 4,
+            index + 1
+        );
+        for parent in e["parents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(V::as_u64)
+            .map(|v| v as usize)
+            .filter(|p| *p >= start && *p < index)
+        {
+            let py = (parent - start) * 36 + 17;
+            let x = 84 - (index - parent).min(25) * 3;
+            let _ = write!(
+                body,
+                r##"<path d="M92 {py} H{x} V{y} H92 l-5 -4 m5 4 l-5 4" stroke="#{c:06x}" fill="none"/>"##
+            );
+        }
+    }
+    svg(&body, (end - start) * 36)
+}
+impl Lens {
+    pub fn step_to(&mut self, target: usize) {
+        self.playing = false;
+        self.step = target.min(self.trace.len().saturating_sub(1));
+        self.operand = 0;
+    }
+}
+impl Axon {
+    pub fn export_view(&mut self, cmd: &str, cx: &mut Context<Self>) {
+        let l = &self.tab().lens;
+        let data = if cmd == "Export graph" && !l.trace.is_empty() {
+            graph_svg(l)
+        } else {
+            let v = if l.page == 0 {
+                &l.object
+            } else if let Some(event) = l.trace.get(l.step) {
+                operands(event)
+                    .get(l.operand)
+                    .map(|x| x.1)
+                    .unwrap_or(&event["output"])
+            } else {
+                return;
+            };
+            if !v["values"].is_array() && !v["layers"].is_array() {
+                self.message = "Select a tensor or model".into();
+                return;
+            }
+            plot(v, l.view, l.scale)
+        };
+        let raster = cmd == "Export PNG";
+        let ext = if raster { "png" } else { "svg" };
         let p = self.dir.join(format!(
-            "axon-{}.svg",
+            "axon-{}.{ext}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis()
         ));
-        self.message = atomic(&p, data.as_bytes(), None)
-            .map(|_| format!("Saved {}", p.display()))
-            .unwrap_or_else(|e| e.to_string());
-        cx.notify()
+        cx.spawn(async move |weak, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = if raster {
+                        png(&data)?
+                    } else {
+                        data.into_bytes()
+                    };
+                    axon_notebook::create_new(&p, &bytes)?;
+                    Ok::<_, anyhow::Error>(format!("Saved {}", p.display()))
+                })
+                .await;
+            let _ = weak.update(cx, |s, cx| {
+                s.message = result.unwrap_or_else(|e| e.to_string());
+                cx.notify()
+            });
+        })
+        .detach()
     }
     fn play(&mut self, cx: &mut Context<Self>) {
         let t = self.current();
@@ -331,12 +433,12 @@ impl Axon {
                         } else {
                             let l = &mut s.current().lens;
                             l.playing = false;
-                            l.step = match i {
+                            l.step_to(match i {
                                 0 => 0,
                                 1 => l.step.saturating_sub(1),
                                 3 => (l.step + 1).min(n - 1),
                                 _ => n - 1,
-                            }
+                            })
                         }
                         cx.notify()
                     })),
@@ -369,7 +471,7 @@ impl Axon {
                         MouseButton::Left,
                         cx.listener(move |s, _, _, cx| {
                             let l = &mut s.current().lens;
-                            l.step = idx;
+                            l.step_to(idx);
                             l.playing = false;
                             cx.notify()
                         }),
@@ -377,7 +479,7 @@ impl Axon {
                     .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
                         if e.pressed_button.is_some() {
                             let l = &mut s.current().lens;
-                            l.step = idx;
+                            l.step_to(idx);
                             l.playing = false;
                             cx.notify()
                         }
@@ -405,7 +507,7 @@ impl Axon {
             .child(text)
             .on_click(cx.listener(move |s, _, _, cx| {
                 let l = &mut s.current().lens;
-                l.step = index;
+                l.step_to(index);
                 l.playing = false;
                 cx.notify()
             }))
@@ -521,13 +623,11 @@ impl Axon {
                         },
                     )))
                 }
-                area = area.child(opts.child(button(
-                    "Export visualization",
-                    "download",
-                    "SVG",
-                    SUB,
-                    cx,
-                )))
+                area = area.child(
+                    opts.flex_wrap()
+                        .child(button("Export PNG", "", "PNG", SUB, cx))
+                        .child(button("Export visualization", "download", "SVG", SUB, cx)),
+                )
             }
         }
         for k in [
@@ -603,7 +703,11 @@ impl Axon {
                         "Cyan positive · rose negative. Only captured entries have edges.",
                         SUB,
                     ))
-                    .child(button("Export visualization", "download", "SVG", SUB, cx));
+                    .child(
+                        row()
+                            .child(button("Export visualization", "download", "SVG", SUB, cx))
+                            .child(button("Export PNG", "", "PNG", SUB, cx)),
+                    );
             }
             for (i, layer) in layers.iter().enumerate() {
                 area = area.child(
@@ -625,7 +729,16 @@ impl Axon {
                             area = area.child(statistic(key, &layer[key]))
                         }
                     }
-                    for key in ["output", "weight", "gradient"] {
+                    if layer["missing_grad"] == true {
+                        area = area.child(label("No weight gradient currently stored", GOLD))
+                    }
+                    for key in [
+                        "output",
+                        "weight",
+                        "gradient",
+                        "running_mean",
+                        "running_var",
+                    ] {
                         if let Some(x) = layer.get(key) {
                             area = area
                                 .child(heading(key))
@@ -670,14 +783,96 @@ impl Axon {
                         .child(label(format!("Axis {dim}   [{value}]"), SUB))
                         .child(div().flex_1());
                     for (j, button) in ["−", "+", "Swap ↕"].iter().enumerate() {
-                        r=r.child(hit(format!("axis-{pos}-{j}")).child(*button).on_click(cx.listener(move|s,_,_,cx|{
- let l=&s.tab().lens;let v=&l.object;let mut req=json!({"cmd":"inspect","name":v["name"],"grad":l.grad,"indices":v["indices"],"axes":v["axes"]});
- let axes=req["axes"].as_array_mut().unwrap();let n=axes.len();
- if j==2{axes.swap(pos,(pos+1)%n);req["indices"].as_array_mut().unwrap().swap(pos,(pos+1)%n)}else{let step=if pos+2>=n{32}else{1};req["indices"][pos]=json!(if j==0{value.saturating_sub(step)}else{value+step});}
- s.send(req,cx)
- })))
+                        r = r.child(hit(format!("axis-{pos}-{j}")).child(*button).on_click(
+                            cx.listener(move |s, _, _, cx| {
+                                let lens = &s.tab().lens;
+                                let v = &lens.object;
+                                let mut req = json!({
+                                    "cmd":"inspect", "name":v["name"], "grad":lens.grad,
+                                    "indices":v["indices"], "axes":v["axes"]
+                                });
+                                let Some(axes) = req["axes"].as_array_mut() else {
+                                    return;
+                                };
+                                let n = axes.len();
+                                if pos >= n {
+                                    return;
+                                }
+                                if j == 2 {
+                                    let other = (pos + 1) % n;
+                                    axes.swap(pos, other);
+                                    if let Some(indices) = req["indices"].as_array_mut()
+                                        && indices.len() == n
+                                    {
+                                        indices.swap(pos, other)
+                                    }
+                                } else {
+                                    let step = if pos + 2 >= n { 32 } else { 1 };
+                                    req["indices"][pos] = json!(if j == 0 {
+                                        value.saturating_sub(step)
+                                    } else {
+                                        value.saturating_add(step)
+                                    });
+                                }
+                                s.send(req, cx)
+                            }),
+                        ))
                     }
                     area = area.child(r)
+                }
+            }
+            if let Some(graph) = o["graph"].as_array()
+                && let Some(current) = graph.get(l.graph_node)
+            {
+                area = area.child(heading("AUTOGRAD   ·   UP TO 256 NODES"));
+                let edge = |i: usize, arrow: &str| {
+                    let v = &graph[i];
+                    hit(format!("edge-{arrow}-{i}"))
+                        .child(label(
+                            format!(
+                                "{arrow} #{}   {}   {}",
+                                i + 1,
+                                fmt(&v["op"]),
+                                v["name"].as_str().unwrap_or_default()
+                            ),
+                            PURPLE,
+                        ))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.current().lens.graph_node = i;
+                            cx.notify()
+                        }))
+                };
+                let mut visited = HashSet::new();
+                for p in current["parents"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(V::as_u64)
+                {
+                    if visited.insert(p) {
+                        area = area.child(edge(p as usize, "↓"))
+                    }
+                }
+                area = area.child(
+                    label(
+                        format!("#{}   {}", l.graph_node + 1, fmt(&current["op"])),
+                        TEXT,
+                    )
+                    .p_2()
+                    .bg(rgb(BORDER)),
+                );
+                for k in ["shape", "name", "grad"] {
+                    if current.get(k).is_some() {
+                        area = area.child(statistic(k, &current[k]))
+                    }
+                }
+                for (i, v) in graph.iter().enumerate() {
+                    if v["parents"]
+                        .as_array()
+                        .is_some_and(|a| a.contains(&json!(l.graph_node)))
+                    {
+                        area = area.child(edge(i, "↳"))
+                    }
                 }
             }
             area = area.child(self.tensor_view(o, cx))
@@ -727,7 +922,15 @@ impl Axon {
             )
             .child(label(formula(&op), SUB));
         if l.page == 2 {
-            area = area.child(heading("INPUT DEPENDENCIES"));
+            area = area
+                .child(button(
+                    "Export graph",
+                    "download",
+                    "Export local graph",
+                    SUB,
+                    cx,
+                ))
+                .child(heading("INPUT DEPENDENCIES"));
             for idx in e["parents"]
                 .as_array()
                 .into_iter()
@@ -772,7 +975,15 @@ impl Axon {
             }
             area = area.child(flow)
         }
-        for k in ["inputs", "name", "host_us", "lr", "update_norm", "ratio"] {
+        for k in [
+            "inputs",
+            "name",
+            "host_us",
+            "optimizer",
+            "lr",
+            "update_norm",
+            "ratio",
+        ] {
             if e.get(k).is_some() {
                 area = area.child(statistic(k, &e[k]))
             }
@@ -793,7 +1004,27 @@ impl Axon {
         {
             area = area.child(statistic("Previous recording μ", &old["output"]["mean"]))
         }
-        area.child(self.tensor_view(&e["output"], cx))
+        let sources = operands(e);
+        let selected = if l.operand < sources.len() {
+            l.operand
+        } else {
+            0
+        };
+        if sources.len() > 1 {
+            let mut opts = row().flex_wrap();
+            for (i, (name, _)) in sources.iter().enumerate() {
+                opts = opts.child(
+                    hit(format!("operand-{i}"))
+                        .child(label(name.clone(), if i == selected { CYAN } else { SUB }))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.current().lens.operand = i;
+                            cx.notify()
+                        })),
+                )
+            }
+            area = area.child(opts)
+        }
+        area.child(self.tensor_view(sources[selected].1, cx))
     }
     fn diagnostics(&self) -> Div {
         let l = &self.tab().lens;
@@ -917,4 +1148,28 @@ fn dot_product(e: &V) -> Option<String> {
         pairs.join(" + "),
         fmt(&e["output"]["values"][0])
     ))
+}
+#[cfg(test)]
+mod tests {
+    use super::{Lens, graph_svg, heatmap, json, png};
+    #[test]
+    fn replay_and_export() {
+        let mut lens = Lens {
+            trace: vec![
+                json!({"op":"mm","phase":"forward"}),
+                json!({"op":"<tanh>","parents":[0],"phase":"forward"}),
+            ],
+            ..Default::default()
+        };
+        let before = lens.trace.clone();
+        lens.step_to(4);
+        assert_eq!(lens.step, 1);
+        lens.step_to(0);
+        assert_eq!(lens.trace, before);
+        let svg = graph_svg(&lens);
+        assert!(!svg.contains("<tanh>"));
+        assert!(svg.contains("<path"));
+        let image = png(&heatmap(&json!({"shape":[2,2],"values":[1,-1,0,0.5]}), 0)).unwrap();
+        assert!(image.starts_with(b"\x89PNG"))
+    }
 }

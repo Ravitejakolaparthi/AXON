@@ -24,6 +24,7 @@ pub const COMMANDS: &[&str] = &[
     "Visualize",
     "Variables",
     "Search variables",
+    "Sort variables",
     "Lens",
     "Files",
     "Outline",
@@ -63,6 +64,8 @@ pub const COMMANDS: &[&str] = &[
     "Run dependents",
     "Search graph",
     "Export visualization",
+    "Export PNG",
+    "Export graph",
     "Statistics",
 ];
 
@@ -87,7 +90,12 @@ impl Axon {
             cx.notify()
         })
         .detach();
-        field.update(cx, |e, cx| e.focus(w, cx));
+        field.update(cx, |e, cx| {
+            e.focus(w, cx);
+            if !value.is_empty() {
+                e.select_all(w, cx)
+            }
+        });
         self.dialog = Some(Prompt {
             kind: kind.into(),
             field,
@@ -110,13 +118,28 @@ impl Axon {
         let opts = self.choices(cx);
         let Some(d) = self.dialog.take() else { return };
         self.focus.focus(w, cx);
+        self.current().editing = false;
         let raw = d.field.read(cx).value().to_string();
-        let value = pick.or_else(|| opts.get(d.index).cloned()).unwrap_or(raw);
+        let value = pick
+            .or_else(|| {
+                if matches!(d.kind.as_str(), "Open" | "Python environment")
+                    && raw.starts_with('/')
+                    && Path::new(&raw).exists()
+                {
+                    None
+                } else {
+                    opts.get(d.index).cloned()
+                }
+            })
+            .unwrap_or(raw);
         let kind = d.kind.as_str();
         match kind {
             "Commands" | "Close window" | "Close tab"
                 if COMMANDS.contains(&value.as_str()) || d.options.contains(&value) =>
             {
+                if value == "Commands" {
+                    return;
+                }
                 self.action(&value, w, cx)
             }
             "Open" | "Recent" | "Quick open" | "Recover" if !value.is_empty() => {
@@ -178,7 +201,15 @@ impl Axon {
                     .map(|j| (j + t.current) % n)
                     .find(|&i| t.book.cells[i].source().contains(&value))
                 {
-                    t.jump(i)
+                    t.jump(i);
+                    if let Some(start) = t.book.cells[i].source().find(&value) {
+                        self.action("Edit", w, cx);
+                        if let Some(editor) = self.editor(w, cx) {
+                            editor.update(cx, |e, cx| {
+                                e.set_selected_range(start..start + value.len(), cx)
+                            })
+                        }
+                    }
                 } else {
                     self.message = "No matches".into()
                 }
@@ -349,7 +380,18 @@ impl Axon {
                 .soft_wrap(self.settings.wrap || !code)
                 .default_value(text)
         });
-        self.current().editors.insert(key.clone(), e.clone());
+        // Never evict an editor which has held a user's cursor, selection or undo history.
+        let t = self.current();
+        t.cold_editors.push_back(key.clone());
+        while t.cold_editors.len() > 48 {
+            if let Some(old) = t.cold_editors.pop_front()
+                && old != key
+                && !t.touched.contains(&old)
+            {
+                t.editors.remove(&old);
+            }
+        }
+        t.editors.insert(key.clone(), e.clone());
         cx.subscribe(&e, move |s, editor, event: &InputEvent, cx| {
             let Some(index) = s.tabs.iter().position(|t| t.id == id) else {
                 return;
@@ -358,6 +400,9 @@ impl Axon {
             let Some(i) = t.book.cells.iter().position(|c| c.key == key) else {
                 return;
             };
+            if matches!(event, InputEvent::Focus | InputEvent::Change) {
+                t.touched.insert(key.clone());
+            }
             match event {
                 InputEvent::Focus => {
                     t.current = i;
@@ -389,35 +434,66 @@ impl Axon {
         Some(e)
     }
     pub fn run_indices(&mut self, indices: Vec<usize>, mode: &str, cx: &mut Context<Self>) {
+        let lens = &self.tab().lens;
+        let watch = if self.right
+            && lens.page == 0
+            && lens.object["name"].is_string()
+            && lens.object["name"]
+                .as_str()
+                .is_some_and(|n| n.chars().all(|c| c.is_alphanumeric() || c == '_'))
+        {
+            Some(json!({"name":lens.object["name"],"grad":lens.grad}))
+        } else {
+            None
+        };
         let mut tasks = vec![];
         for i in indices {
             if let Some(c) = self.tab().book.cells.get(i)
                 && c.kind() == "code"
             {
-                tasks.push(json!({"cmd":"run","mode":mode,"code":c.source(),"key":c.key,"refresh":self.side==3,"limit":self.settings.trace_ops,"budget":self.settings.trace_mb}))
+                tasks.push(json!({"cmd":"run","mode":mode,"code":c.source(),"key":c.key,"refresh":self.side==3,"watch":watch,"limit":self.settings.trace_ops,"budget":self.settings.trace_mb}))
             }
         }
         if tasks.is_empty() {
             return;
         }
-        if self.tab().tx.is_none() {
-            self.current().state = "Starting".into()
+        if self.tab().queue.len() + tasks.len() > 8192 {
+            self.message = "Queue limit reached (8192 cells)".into();
+            return;
         }
-        self.send(tasks.remove(0), cx);
-        if !tasks.is_empty() {
-            let tx = self.tab().tx.clone().unwrap();
-            let python = self.tab().python.clone();
-            cx.spawn(async move |_, _| {
-                for mut m in tasks {
-                    m["v"] = json!(1);
-                    m["python"] = json!(python);
-                    if tx.send(m).await.is_err() {
-                        break;
-                    }
+        if mode != "normal" {
+            self.message = format!(
+                "Capture limit • {} operations per cell",
+                self.settings.trace_ops.clamp(1, 4096)
+            )
+        }
+        self.current().queue.extend(tasks);
+        self.pump(self.active, cx);
+    }
+    pub fn pump(&mut self, i: usize, cx: &mut Context<Self>) {
+        let active = self.active;
+        self.active = i;
+        let t = self.current();
+        if t.inflight.is_none() {
+            while let Some(task) = t.queue.pop_front() {
+                let key = lines(&task["key"]);
+                if !t
+                    .book
+                    .cells
+                    .iter()
+                    .any(|c| c.key == key && c.kind() == "code")
+                {
+                    continue;
                 }
-            })
-            .detach();
+                t.inflight = Some((key, lines(&task["code"])));
+                if t.tx.is_none() {
+                    t.state = "Starting".into()
+                }
+                self.send(task, cx);
+                break;
+            }
         }
+        self.active = active;
     }
     pub fn action(&mut self, cmd: &str, w: &mut Window, cx: &mut Context<Self>) {
         let t = self.tab();
@@ -431,8 +507,31 @@ impl Axon {
             .map(|c| c.key.clone())
             .unwrap_or_default();
         self.message.clear();
+        if cmd == "Merge"
+            && self
+                .tab()
+                .book
+                .cells
+                .get(i + 1)
+                .is_some_and(|c| c.data.get("attachments").is_some() || !c.outputs().is_empty())
+        {
+            self.message =
+                "Keep attachments and outputs by copying the next cell’s source instead.".into();
+            return;
+        }
+        if cmd == "Code"
+            && self.tab().book.cells[range.clone()]
+                .iter()
+                .any(|c| c.data.get("attachments").is_some())
+        {
+            self.message="This cell contains attachments. Copy its text into a new code cell to keep the attachments.".into();
+            return;
+        }
         match cmd {
-            "New" => self.add(Book::default(), None, None),
+            "New" => {
+                self.focus.focus(w, cx);
+                self.add(Book::default(), None, None)
+            }
             "Open" | "Quick open" | "Recent" | "Recover" => {
                 let files = match cmd {
                     "Recent" => self.session.recent.clone(),
@@ -536,6 +635,12 @@ impl Axon {
                 })
                 .detach()
             }
+            "Sort variables" => {
+                let l = &mut self.current().lens;
+                l.sort = (l.sort + 1) % 4;
+                self.message =
+                    ["Execution order", "Name", "Type", "Memory, largest first"][l.sort].into();
+            }
             "Files" | "Outline" | "History" | "Variables" => {
                 self.side = match cmd {
                     "Files" => 1,
@@ -569,6 +674,7 @@ impl Axon {
                 }
             }
             "Interrupt" => {
+                self.current().queue.clear();
                 if self.tab().tx.is_some() {
                     self.send(json!({"cmd":"interrupt"}), cx)
                 }
@@ -680,7 +786,7 @@ impl Axon {
             }
             "Format" | "Diagnostics" | "Complete" | "Documentation" | "Definition"
             | "Run dependents" => self.language(cmd, cx),
-            "Export visualization" => self.export_view(cx),
+            "Export visualization" | "Export PNG" | "Export graph" => self.export_view(cmd, cx),
             "Insert above" | "Insert below" | "Duplicate" | "Delete" | "Move up" | "Move down"
             | "Paste cells" | "Split" | "Merge" | "Code" | "Markdown" | "Raw" | "Clear outputs"
             | "Clear all outputs" | "Toggle comment" => {

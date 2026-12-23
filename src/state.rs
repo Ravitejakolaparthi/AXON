@@ -87,6 +87,9 @@ impl Session {
 }
 #[derive(Default)]
 pub struct Lens {
+    pub sort: usize,
+    pub operand: usize,
+    pub graph_node: usize,
     pub vars: Vec<V>,
     pub object: V,
     pub pins: Vec<V>,
@@ -106,6 +109,13 @@ pub struct Lens {
     pub selected: Option<usize>,
 }
 pub struct Tab {
+    pub touched: HashSet<String>,
+    pub cold_editors: std::collections::VecDeque<String>,
+    pub mini_cache: std::cell::RefCell<HashMap<String, ui::Miniature>>,
+    pub queue: std::collections::VecDeque<V>,
+    pub inflight: Option<(String, String)>,
+    pub password: bool,
+    pub last_check: Option<std::time::SystemTime>,
     pub id: usize,
     pub book: Book,
     pub path: Option<PathBuf>,
@@ -151,7 +161,7 @@ impl Tab {
         Self {
             id,
             book,
-            path,
+            path: path.clone(),
             original: bytes.map(Arc::new),
             rev: 0,
             dirty: false,
@@ -160,6 +170,15 @@ impl Tab {
             anchor: None,
             editing: false,
             editors: HashMap::new(),
+            touched: Default::default(),
+            cold_editors: Default::default(),
+            mini_cache: Default::default(),
+            queue: Default::default(),
+            inflight: None,
+            password: false,
+            last_check: path
+                .as_ref()
+                .and_then(|p| fs::metadata(p).ok()?.modified().ok()),
             list,
             visible,
             folds,
@@ -207,6 +226,16 @@ impl Tab {
         }
         self.current = self.current.min(self.book.cells.len().saturating_sub(1));
         self.anchor = None;
+        let ids = self
+            .book
+            .cells
+            .iter()
+            .map(|c| &c.key)
+            .collect::<HashSet<_>>();
+        self.touched.retain(|key| ids.contains(key));
+        self.cold_editors.retain(|key| ids.contains(key));
+        self.editors.retain(|key, _| ids.contains(key));
+        self.mini_cache.get_mut().retain(|key, _| ids.contains(key));
     }
     pub fn jump(&mut self, i: usize) {
         self.current = i.min(self.book.cells.len().saturating_sub(1));
@@ -254,7 +283,12 @@ impl Tab {
             }
             "busy" => {
                 self.running = key;
-                self.state = "Busy".into();
+                self.state = match msg["mode"].as_str() {
+                    Some("visualize") => "Recording",
+                    Some("inspect") => "Inspecting",
+                    _ => "Busy",
+                }
+                .into();
                 self.pending_clear = false;
                 for targets in self.displays.values_mut() {
                     targets.retain(|(k, _)| k != &self.running)
@@ -268,6 +302,7 @@ impl Tab {
                 let o = msg["output"].take();
                 let display = o["transient"]["display_id"].as_str().map(str::to_owned);
                 if o["output_type"] == "update_display_data" {
+                    self.list.remeasure();
                     if let Some(targets) = display.and_then(|id| self.displays.get(&id)) {
                         for (k, j) in targets {
                             if let Some(c) = self.book.cells.iter_mut().find(|c| &c.key == k)
@@ -284,6 +319,9 @@ impl Tab {
                     let cell = &mut self.book.cells[i];
                     if o["output_type"] == "clear_output" {
                         self.pending_clear = o["wait"] == true;
+                        for targets in self.displays.values_mut() {
+                            targets.retain(|(k, _)| k != &key)
+                        }
                         if !self.pending_clear {
                             cell.clear()
                         }
@@ -311,7 +349,15 @@ impl Tab {
                     let t = msg["seconds"].as_f64().unwrap_or_default();
                     self.book.cells[i].edit()["execution_count"] = msg["count"].take();
                     self.times.insert(key.clone(), t);
-                    self.stale.remove(&key);
+                    if self
+                        .inflight
+                        .as_ref()
+                        .is_some_and(|(k, src)| k == &key && src == &self.book.cells[i].source())
+                    {
+                        self.stale.remove(&key);
+                    } else {
+                        self.stale.insert(key.clone());
+                    }
                     self.history.insert(
                         0,
                         format!(
@@ -325,8 +371,13 @@ impl Tab {
                     changed = true
                 }
             }
-            "prompt" => self.prompt = Some(msg["prompt"].as_str().unwrap_or("Input").into()),
+            "prompt" => {
+                self.password = msg["password"] == true;
+                self.prompt = Some(msg["prompt"].as_str().unwrap_or("Input").into())
+            }
             "reset" | "crash" => {
+                self.queue.clear();
+                self.inflight = None;
                 self.pid = 0;
                 self.state = "Offline".into();
                 self.running.clear();
@@ -350,12 +401,15 @@ impl Tab {
                 }
                 if data["object"].is_object() {
                     lens.object = data["object"].take();
+                    lens.grad = lens.object["showing_gradient"] == true;
                     lens.page = 0;
+                    lens.graph_node = 0;
                     lens.selected = None
                 }
                 if let V::Array(a) = data["trace"].take() {
                     lens.previous = std::mem::replace(&mut lens.trace, a);
                     lens.step = 0;
+                    lens.operand = 0;
                     lens.page = 1;
                     lens.playing = false;
                     lens.notice = data["notice"].as_str().unwrap_or_default().into();
@@ -369,9 +423,31 @@ impl Tab {
             }
             _ => {}
         }
-        if changed {
-            self.list.remeasure()
+        if changed && let Some(i) = index.and_then(|i| self.visible.iter().position(|x| *x == i)) {
+            self.list.remeasure_items(i..i + 1)
         }
         changed
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{Book, Cell, Folds, Tab, json};
+    #[test]
+    fn display_updates_across_cells() {
+        let mut b = Book::default();
+        b.cells.push(Cell::new("code", ""));
+        let mut t = Tab::new(1, b, None, None, "python".into(), Folds::default());
+        let a = t.book.cells[0].key.clone();
+        let b = t.book.cells[1].key.clone();
+        t.event(json!({"event":"output","key":a,"output":{"output_type":"display_data","data":{"text/plain":"before"},"transient":{"display_id":"a"}}}));
+        t.event(json!({"event":"output","key":b,"output":{"output_type":"update_display_data","data":{"text/plain":"after"},"metadata":{},"transient":{"display_id":"a"}}}));
+        assert_eq!(t.book.cells[0].outputs()[0]["data"]["text/plain"], "after");
+        assert!(t.book.cells[0].outputs()[0].get("transient").is_none());
+        t.event(
+            json!({"event":"output","key":a,"output":{"output_type":"clear_output","wait":true}}),
+        );
+        assert_eq!(t.book.cells[0].outputs().len(), 1);
+        t.event(json!({"event":"output","key":a,"output":{"output_type":"stream","text":"ok","name":"stdout"}}));
+        assert_eq!(t.book.cells[0].outputs()[0]["text"], "ok");
     }
 }

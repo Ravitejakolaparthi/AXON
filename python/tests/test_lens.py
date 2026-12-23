@@ -95,3 +95,55 @@ def test_stats():
     ]
     with pytest.raises(ValueError):
         lens.inspect({}, dict(name="print(3)"))
+
+
+@pytest.mark.parametrize("klass", ["SGD", "Adam", "AdamW"])
+def test_optimizer(klass):
+    torch.manual_seed(23)
+    p = torch.nn.Parameter(torch.tensor([1.0, -2.0]))
+    opts = {"momentum": 0.9} if klass == "SGD" else {}
+    opt = getattr(torch.optim, klass)([p], lr=0.015, **opts)
+    expected = torch.nn.Parameter(p.detach().clone())
+    baseline = getattr(torch.optim, klass)([expected], lr=0.015, **opts)
+    expected.square().sum().backward()
+    baseline.step()
+    ns = {"p": p, "opt": opt}
+    lens.begin(ns, {"mode": "visualize"})
+    loss = p.square().sum()
+    loss.backward()
+    opt.step()
+    recording = lens.end(ns)
+    assert not recording["notice"]
+    assert torch.equal(expected, p) and torch.equal(expected.grad, p.grad)
+    assert not opt._optimizer_step_pre_hooks and not opt._optimizer_step_post_hooks
+    changes = [e for e in recording["trace"] if e["phase"] == "update"]
+    assert changes[-1]["output"]["values"] == p.tolist()
+    assert changes[-1]["optimizer"] == klass
+    assert (
+        "momentum_buffer" in changes[-1] if klass == "SGD" else "exp_avg" in changes[-1]
+    )
+    graph = lens.inspect(dict(loss=loss, p=p), {"name": "loss"})["graph"]
+    assert any(v.get("name") == "p" and v["grad"] for v in graph)
+
+
+def test_observe_nonleaf_gradients_and_cleanup():
+    model = torch.nn.Sequential(torch.nn.Linear(2, 3), torch.nn.Tanh())
+    ns = {"model": model}
+    lens.begin(ns, {"mode": "inspect"})
+    result = model(torch.ones(2, 2))
+    result.sum().backward()
+    events = lens.end(ns)["trace"]
+    assert any(e["phase"] == "backward" and e["op"] == "model.0" for e in events)
+    assert not result._backward_hooks
+    assert not model._forward_hooks
+
+
+def test_disconnected_and_budget():
+    m = torch.nn.Linear(2, 3)
+    assert lens.model(m)["layers"][0]["missing_grad"]
+    lens.begin({}, dict(mode="visualize", budget=1, limit=2048))
+    for _ in range(300):
+        torch.ones(1024)
+    snapshot = lens.end({})
+    assert snapshot["notice"] and len(snapshot["trace"]) < 300
+    assert len(json.dumps(snapshot)) < 1024**2

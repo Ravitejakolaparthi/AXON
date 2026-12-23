@@ -1,6 +1,7 @@
 mod commands;
 mod kernel;
 mod language;
+mod math;
 mod panel;
 mod rich;
 #[cfg(feature = "ui-smoke")]
@@ -30,6 +31,7 @@ struct Prompt {
     options: Vec<String>,
 }
 struct Axon {
+    math: math::Math,
     tabs: Vec<Tab>,
     active: usize,
     next_id: usize,
@@ -101,6 +103,7 @@ impl Axon {
         let focus = cx.focus_handle();
         focus.focus(w, cx);
         let mut this = Self {
+            math: Default::default(),
             tabs: vec![],
             active: 0,
             next_id: 1,
@@ -164,7 +167,9 @@ impl Axon {
                         s.tab().pid,
                         s.tabs
                             .iter()
-                            .filter_map(|t| Some((t.id, t.path.clone()?, t.original.clone()?)))
+                            .filter_map(|t| {
+                                Some((t.id, t.path.clone()?, t.original.clone()?, t.last_check))
+                            })
                             .collect::<Vec<_>>(),
                     )
                 }) else {
@@ -187,8 +192,11 @@ impl Axon {
                             .unwrap_or_default();
                         let conflicts = paths
                             .into_iter()
-                            .filter(|(_, p, b)| fs::read(p).is_ok_and(|v| v != **b))
-                            .map(|(id, _, _)| id)
+                            .filter(|(_, p, b, stamp)| {
+                                fs::metadata(p).ok().and_then(|m| m.modified().ok()) != *stamp
+                                    && fs::read(p).ok().is_none_or(|v| v != **b)
+                            })
+                            .map(|(id, _, _, _)| id)
                             .collect::<Vec<_>>();
                         (rss, conflicts)
                     })
@@ -312,9 +320,7 @@ impl Axon {
         if t.saving {
             return;
         }
-        let Some(path) = target.clone().or_else(|| Some(recovery(t.id))) else {
-            return;
-        };
+        let path = target.clone().unwrap_or_else(|| recovery(t.id));
         let (id, rev, book) = (t.id, t.rev, t.book.clone());
         let expected = if t.path.as_ref() == Some(&path) {
             t.original.clone()
@@ -325,7 +331,7 @@ impl Axon {
             self.message = "Already saved".into();
             return;
         }
-        if target.is_some() && expected.is_none() && path.exists() {
+        if target.is_some() && (expected.is_none() || export || strip) && path.exists() {
             self.message = "File already exists • Choose another name".into();
             return;
         }
@@ -343,7 +349,11 @@ impl Axon {
                     if named && !export && !strip {
                         atomic(&recovery(id), &bytes, None)?;
                     }
-                    atomic(&path, &bytes, expected.as_ref().map(|v| v.as_slice()))?;
+                    if named && expected.is_none() {
+                        axon_notebook::create_new(&path, &bytes)?;
+                    } else {
+                        atomic(&path, &bytes, expected.as_ref().map(|v| v.as_slice()))?;
+                    }
                     if named && !export && !strip {
                         let _ = fs::remove_file(recovery(id));
                     }
@@ -359,6 +369,8 @@ impl Axon {
                             if let Some(p) = target {
                                 s.message = format!("Saved {}", p.display());
                                 if !export && !strip {
+                                    t.last_check =
+                                        fs::metadata(&p).ok().and_then(|m| m.modified().ok());
                                     t.path = Some(p);
                                     t.original = Some(Arc::new(bytes));
                                     t.dirty = t.rev != rev;
@@ -391,7 +403,7 @@ impl Axon {
             self.current().tx = Some(tx);
             cx.spawn(async move |weak, cx| {
                 while let Ok(msg) = inbox.recv().await {
-                    if weak
+                    if !weak
                         .update(cx, |s, cx| {
                             let Some(i) = s
                                 .tabs
@@ -410,14 +422,25 @@ impl Axon {
                             {
                                 s.right = true
                             }
+                            let done = msg["event"] == "done";
+                            if matches!(
+                                msg["event"].as_str(),
+                                Some("warning" | "cancelled" | "crash")
+                            ) {
+                                s.tabs[i].queue.clear();
+                                s.tabs[i].inflight = None;
+                            }
                             if s.tabs[i].event(msg) {
                                 s.dirty(i, cx)
+                            }
+                            if done {
+                                s.tabs[i].inflight = None;
+                                s.pump(i, cx)
                             }
                             cx.notify();
                             true
                         })
                         .unwrap_or(false)
-                        == false
                     {
                         break;
                     }
@@ -449,6 +472,8 @@ impl Axon {
             )
         }
         if let Err(e) = t.tx.as_ref().unwrap().try_send(m) {
+            self.current().inflight = None;
+            self.current().queue.clear();
             self.message = format!("Kernel queue • {e}")
         }
     }
@@ -457,10 +482,34 @@ fn read_book(path: &Path) -> anyhow::Result<(Book, Vec<u8>)> {
     let bytes = fs::read(path)?;
     Ok((Book::parse(&bytes)?, bytes))
 }
+fn scroll_test(view: Entity<Axon>, w: &mut Window, frame: usize, start: Instant) {
+    w.on_next_frame(move |w, cx| {
+        if frame == 120 {
+            eprintln!(
+                "120 scroll callbacks in {:.3}s, end item {}, resident editors {}",
+                start.elapsed().as_secs_f32(),
+                view.read(cx).tab().list.logical_scroll_top().item_ix,
+                view.read(cx).tab().editors.len()
+            );
+            cx.quit();
+            return;
+        }
+        view.update(cx, |s, cx| {
+            s.tab().list.scroll_by(px(60.));
+            cx.notify()
+        });
+        scroll_test(
+            view,
+            w,
+            frame + 1,
+            if frame == 0 { Instant::now() } else { start },
+        );
+    });
+}
 fn main() {
     let now = Instant::now();
     tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::WARN)
+        .with_max_level(tracing::Level::ERROR)
         .init();
     let arg = std::env::args_os()
         .nth(1)
@@ -513,12 +562,15 @@ fn main() {
                         cx.background_executor()
                             .timer(Duration::from_secs(secs))
                             .await;
-                        let _ = cx.update(|cx| cx.quit());
+                        cx.update(|cx| cx.quit());
                     })
                     .detach()
                 }
                 cx.activate(true);
                 let view = cx.new(|cx| Axon::new(dir, paths, settings, session, w, cx));
+                if std::env::var_os("AXON_PROFILE_SCROLL").is_some() {
+                    scroll_test(view.clone(), w, 0, Instant::now())
+                }
                 #[cfg(feature = "ui-smoke")]
                 if std::env::var_os("AXON_RUN_TEST").is_some() {
                     smoke::start(view.clone(), w, cx);

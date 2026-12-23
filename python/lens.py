@@ -86,8 +86,10 @@ def sample(x, n):
     if t.layout != torch.strided or t.is_quantized or t.device.type == "meta":
         raise ValueError("Metadata only for sparse, quantized or meta tensors")
     if t.numel() > n:
-        idx = torch.arange(n, device=t.device, dtype=torch.long) * (
-            (t.numel() - 1) // max(1, n - 1)
+        idx = (
+            torch.arange(n, device=t.device, dtype=torch.long)
+            * (t.numel() - 1)
+            // max(1, n - 1)
         )
         dims = []
         for d in reversed(t.shape):
@@ -206,10 +208,19 @@ def model(x):
                 grad_bytes += p.grad.numel() * p.grad.element_size()
             if key == "weight" and len(rows) < 64:
                 row["weight"] = summary(p, 256, 64)
+                if p.layout == sys.modules["torch"].strided and p.ndim == 2:
+                    tile = p.detach()[:8, :8]
+                    row["tile"] = summary(tile, 64, 64)
+                if p.requires_grad and gradient(p) is None:
+                    row["missing_grad"] = True
                 if gradient(p) is not None:
                     row["gradient"] = summary(p.grad, 256, 64)
             if key == "bias":
                 row["bias"] = True
+        for k in ("running_mean", "running_var"):
+            buf = d.get("_buffers", {}).get(k)
+            if is_tensor(buf) and len(rows) < 64:
+                row[k] = summary(buf, 256, 64)
         rows.append(row)
     return dict(
         layers=rows,
@@ -219,6 +230,43 @@ def model(x):
         bytes=memory,
         gradient_bytes=grad_bytes,
     )
+
+
+def autograd_edges(ns, output):
+    """Keep wrappers alive only while enumerating next_functions, never in the result."""
+    root = output.grad_fn
+    if root is None:
+        return []
+    names = {
+        id(x): k
+        for k, x in ns.items()
+        if isinstance(k, str) and not k.startswith("_") and is_tensor(x)
+    }
+    queue = [root]
+    ids = {id(root): 0}
+    rows = []
+    for node in queue:
+        item = {"op": type(node).__name__, "parents": []}
+        if item["op"] == "AccumulateGrad":
+            p = node.variable
+            if is_tensor(p):
+                item.update(
+                    name=names.get(id(p)),
+                    shape=list(p.shape),
+                    grad=gradient(p) is not None,
+                )
+        for parent, _ in node.next_functions:
+            if parent is None:
+                continue
+            if id(parent) not in ids:
+                if len(queue) >= 256:
+                    item["truncated"] = True
+                    continue
+                ids[id(parent)] = len(queue)
+                queue.append(parent)
+            item["parents"].append(ids[id(parent)])
+        rows.append(item)
+    return rows
 
 
 def inspect(ns, m):
@@ -236,6 +284,8 @@ def inspect(ns, m):
                 raise ValueError("No retained gradient")
             x = x.grad
         info = summary(x)
+        if is_tensor(x) and x.grad_fn is not None:
+            info["graph"] = autograd_edges(ns, x)
         if "notice" not in info and x.ndim >= 2:
             axes = m.get("axes", list(range(x.ndim)))
             if sorted(axes) != list(range(x.ndim)):
@@ -257,7 +307,7 @@ def inspect(ns, m):
                 )
     elif "torch" in sys.modules and issubclass(type(x), sys.modules["torch"].nn.Module):
         info.update(model(x))
-    return dict(name=name, **info)
+    return dict(name=name, showing_gradient=bool(m.get("grad")), **info)
 
 
 def tensors(x):
@@ -289,6 +339,49 @@ def begin(ns, m):
             self.stopped = ""
             self.guard = False
             self.rates = {}
+            self.param_names = {}
+            self.writes = {}
+            self.optimizers = {}
+
+        def optimizer_start(self, opt, args, kwargs):
+            self.writes.clear()
+            self.rates.clear()
+            self.optimizers.clear()
+            if self.stopped:
+                return
+            for group in opt.param_groups:
+                for p in group["params"]:
+                    self.optimizers[id(p)] = weakref.ref(opt)
+                    if type(group.get("lr")) in (int, float):
+                        self.rates[id(p)] = group["lr"]
+
+        def optimizer_done(self, opt, args, kwargs):
+            self.guard = True
+            try:
+                for group in opt.param_groups:
+                    for p in group["params"]:
+                        if id(p) not in self.writes:
+                            continue
+                        event = self.writes[id(p)]
+                        state = opt.state.get(p, {})
+                        for key in ("momentum_buffer", "exp_avg", "exp_avg_sq"):
+                            if is_tensor(state.get(key)):
+                                snapshot = summary(state[key], 128, 64)
+                                cost = len(json.dumps(snapshot)) * 8 + 2048
+                                if cost > self.remaining:
+                                    self.stopped = (
+                                        "Capture budget reached during optimizer step."
+                                    )
+                                    return
+                                self.remaining -= cost
+                                event[key] = snapshot
+            except Exception as exc:
+                self.stopped = str(exc)
+            finally:
+                self.guard = False
+                self.writes.clear()
+                self.rates.clear()
+                self.optimizers.clear()
 
         def record(self, e):
             cost = len(json.dumps(e)) * 8 + 2048
@@ -317,6 +410,24 @@ def begin(ns, m):
                             output=summary(y, 512, 64),
                         )
                         if self.record(event):
+                            if y.requires_grad and m["mode"] == "inspect":
+
+                                def capture_grad(grad):
+                                    if not self.stopped:
+                                        try:
+                                            self.record(
+                                                dict(
+                                                    op=name,
+                                                    phase="backward",
+                                                    inputs=[list(y_shape)],
+                                                    output=summary(grad, 512, 64),
+                                                )
+                                            )
+                                        except Exception as exc:
+                                            self.stopped = str(exc)
+
+                                y_shape = tuple(y.shape)
+                                self.handles.append(y.register_hook(capture_grad))
                             _observed[id(module)] = (weakref.ref(module), event)
                 except Exception as exc:
                     self.stopped = str(exc)
@@ -401,21 +512,37 @@ def begin(ns, m):
                             gradient=grad,
                             output=after,
                         )
+                        if id(p) in self.param_names:
+                            change["name"] = self.param_names[id(p)]
                         if id(p) in self.rates:
                             change["lr"] = self.rates[id(p)]
+                            opt = self.optimizers[id(p)]()
+                            if opt is not None:
+                                change["optimizer"] = type(opt).__name__
                         a, b = before.get("values", []), after.get("values", [])
                         if a and None not in a + b:
                             diff = np.array(b) - a
                             norm = float(np.linalg.norm(diff))
+                            if not math.isfinite(norm):
+                                self.stopped = "Non-finite update norm"
+                                return result
                             change.update(
                                 delta=diff.tolist(),
                                 update_norm=norm,
                                 ratio=norm / before["l2"] if before.get("l2") else None,
                             )
-                        self.record(change)
+                        if self.record(change):
+                            if id(p) in self.optimizers:
+                                self.writes[id(p)] = change
+                            self.producer[id(p)] = (
+                                weakref.ref(p),
+                                len(self.events) - 1,
+                            )
+                    return result
                 else:
                     event["output"] = summary(outputs[0], 512, 128)
-                    self.record(event)
+                    if not self.record(event):
+                        return result
                 for t in outputs:
                     self.producer[id(t)] = (weakref.ref(t), len(self.events) - 1)
             except Exception as exc:
@@ -426,10 +553,15 @@ def begin(ns, m):
     hooked = set()
     try:
         for name, x in tuple(ns.items()):
-            if name.startswith("_"):
+            if not isinstance(name, str) or name.startswith("_"):
                 continue
             if issubclass(type(x), torch.nn.Module):
-                for path, layer, _ in layers(x):
+                for path, layer, data in layers(x):
+                    for key, p in data.get("_parameters", {}).items():
+                        if is_tensor(p):
+                            trace.param_names[id(p)] = ".".join(
+                                k for k in (name, path, key) if k
+                            )
                     if id(layer) not in hooked:
                         trace.handles.append(
                             layer.register_forward_hook(
@@ -437,12 +569,14 @@ def begin(ns, m):
                             )
                         )
                         hooked.add(id(layer))
-            if issubclass(type(x), torch.optim.Optimizer):
-                for group in x.param_groups:
-                    if type(group.get("lr")) in (int, float):
-                        trace.rates.update(
-                            {id(p): group["lr"] for p in group["params"]}
-                        )
+            if (
+                m["mode"] == "visualize"
+                and issubclass(type(x), torch.optim.Optimizer)
+                and id(x) not in hooked
+            ):
+                trace.handles.append(x.register_step_pre_hook(trace.optimizer_start))
+                trace.handles.append(x.register_step_post_hook(trace.optimizer_done))
+                hooked.add(id(x))
         if m["mode"] == "visualize":
             trace.__enter__()
         _active = (trace, m["mode"])
@@ -463,6 +597,8 @@ def end(ns):
         for handle in trace.handles:
             handle.remove()
     for name, x in tuple(ns.items()):
+        if not isinstance(name, str) or name.startswith("_"):
+            continue
         ref, index = trace.producer.get(id(x), (None, None))
         if ref and ref() is x and index >= 0:
             trace.events[index].setdefault("name", name)

@@ -100,9 +100,12 @@ impl Cell {
             && last["output_type"] == "stream"
             && o["name"] == last["name"]
         {
-            let mut s = lines(&last["text"]);
-            s.push_str(&lines(&o["text"]));
-            last["text"] = json!(s);
+            if let V::String(s) = &mut last["text"] {
+                s.push_str(&lines(&o["text"]));
+            } else {
+                let s = lines(&last["text"]) + &lines(&o["text"]);
+                last["text"] = V::String(s);
+            }
             return;
         }
         if let Some(obj) = o.as_object_mut() {
@@ -255,7 +258,17 @@ impl Book {
 }
 /// Compare against the bytes originally read before replacing a file in the same directory.
 pub fn atomic(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> Result<()> {
-    let parent = path.parent().unwrap_or(Path::new("."));
+    write_file(path, bytes, expected, false)
+}
+/// Save As and exports must never replace a concurrently created destination.
+pub fn create_new(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_file(path, bytes, None, true)
+}
+fn write_file(path: &Path, bytes: &[u8], expected: Option<&[u8]>, exclusive: bool) -> Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let mut file = NamedTempFile::new_in(parent)?;
     file.write_all(bytes)?;
     if let Ok(meta) = fs::symlink_metadata(path) {
@@ -275,7 +288,11 @@ pub fn atomic(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> Result<()> 
             return Ok(());
         }
     }
-    file.persist(path)?;
+    if exclusive {
+        file.persist_noclobber(path)?;
+    } else {
+        file.persist(path)?;
+    }
     fs::File::open(parent)?.sync_all()?;
     Ok(())
 }
@@ -334,7 +351,8 @@ mod tests {
     fn conflict() -> Result<()> {
         let d = tempfile::tempdir()?;
         let p = d.path().join("x");
-        atomic(&p, b"one", None)?;
+        create_new(&p, b"one")?;
+        assert!(create_new(&p, b"other").is_err());
         assert!(atomic(&p, b"two", Some(b"zero")).is_err());
         assert_eq!(fs::read(p)?, b"one");
         Ok(())

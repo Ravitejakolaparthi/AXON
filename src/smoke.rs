@@ -15,12 +15,18 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
             })
         })
         .unwrap();
-        for key in ["enter", "4", "2", "ctrl-enter"] {
+        for key in ["ctrl-shift-p", "escape", "enter", "4", "2", "ctrl-enter"] {
             cx.background_executor()
                 .timer(Duration::from_millis(200))
                 .await;
             cx.update(|w, cx| {
                 w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+                if key == "ctrl-shift-p" {
+                    assert!(view.read(cx).dialog.is_some(), "Palette did not open")
+                }
+                if key == "escape" {
+                    assert!(view.read(cx).dialog.is_none())
+                }
             })
             .unwrap();
         }
@@ -90,6 +96,13 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
                             t.lens.step =
                                 t.lens.trace.iter().position(|e| e["op"] == "mm").unwrap();
                             t.lens.page = 2;
+                            let original = t.lens.step;
+                            let value = t.lens.trace[original].clone();
+                            t.lens.step_to(original + 1);
+                            assert_eq!(t.lens.step, original + 1);
+                            t.lens.step_to(original);
+                            assert_eq!(t.lens.trace[t.lens.step], value);
+                            assert!(t.queue.is_empty());
                         }
                         2 => {
                             t.book.cells.push(Cell::new(
@@ -100,7 +113,10 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
                             t.jump(2);
                             s.action("Run", w, cx)
                         }
-                        3 => s.action("Save", w, cx),
+                        3 => {
+                            t.list.scroll_to_end();
+                            s.action("Save", w, cx)
+                        }
                         _ => {
                             let (b, _) = read_book(&path).unwrap();
                             assert_eq!(b.cells.len(), 3);
@@ -111,6 +127,19 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
                                     .iter()
                                     .any(|o| o["data"]["image/png"].is_string())
                             );
+                            let status = std::process::Command::new(kernel::bridge_python())
+                                .args([
+                                    "-I",
+                                    "-c",
+                                    concat!(
+                                        "import sys,nbformat as n; b=n.read(sys.argv[1],4); ",
+                                        "n.validate(b); print('nbformat verified')"
+                                    ),
+                                ])
+                                .arg(&path)
+                                .status()
+                                .unwrap();
+                            assert!(status.success());
                             t.tx = None;
                         }
                     }
@@ -128,11 +157,16 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
                 })
                 .unwrap()
             }
-            if stage == 2 {
+            if stage == 2 || stage == 3 {
                 cx.background_executor().timer(Duration::from_secs(2)).await
             }
         }
         cx.background_executor().timer(Duration::from_secs(2)).await;
+        let pid = cx.update(|_, cx| view.read(cx).tab().pid).unwrap();
+        assert!(
+            !PathBuf::from(format!("/proc/{pid}")).exists(),
+            "kernel still alive"
+        );
         let _ = cx.update(|_, cx| {
             eprintln!("AXON UI PASS");
             cx.quit()

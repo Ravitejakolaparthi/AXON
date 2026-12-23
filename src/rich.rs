@@ -1,15 +1,124 @@
 use super::*;
 use base64::Engine;
 use ui::*;
-pub fn markdown(id: &str, s: &str) -> AnyElement {
-    component::text::TextView::markdown(SharedString::from(format!("md-view-{id}")), s.to_owned())
+fn decode_raster(raw: &str, format: ImageFormat) -> Option<Arc<Image>> {
+    if raw.len() > 32 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(raw.replace(['\n', '\r'], ""))
+        .ok()?;
+    let size = imagesize::blob_size(&bytes).ok()?;
+    if size.width.saturating_mul(size.height) > 16_000_000
+        || size.width > 8192
+        || size.height > 8192
+    {
+        return None;
+    }
+    Some(Arc::new(Image::from_bytes(format, bytes)))
+}
+fn safe_svg(s: &str) -> bool {
+    if s.len() > 512_000 || s.contains("<!") || s.contains("<?") {
+        return false;
+    }
+    let Ok(doc) = roxmltree::Document::parse(s) else {
+        return false;
+    };
+    let root = doc.root_element();
+    if !root.has_tag_name("svg")
+        || !["width", "height"].iter().all(|k| {
+            root.attribute(*k)
+                .and_then(|v| v.trim_end_matches("px").parse::<f32>().ok())
+                .is_some_and(|n| n > 0. && n <= 2048.)
+        })
+    {
+        return false;
+    }
+    doc.descendants().filter(|n| n.is_element()).all(|node| {
+        matches!(
+            node.tag_name().name(),
+            "svg"
+                | "g"
+                | "rect"
+                | "path"
+                | "circle"
+                | "ellipse"
+                | "line"
+                | "polyline"
+                | "polygon"
+                | "text"
+                | "title"
+                | "desc"
+        ) && node.attributes().all(|a| {
+            matches!(
+                a.name(),
+                "xmlns"
+                    | "viewBox"
+                    | "width"
+                    | "height"
+                    | "x"
+                    | "y"
+                    | "x1"
+                    | "x2"
+                    | "y1"
+                    | "y2"
+                    | "d"
+                    | "r"
+                    | "rx"
+                    | "ry"
+                    | "cx"
+                    | "cy"
+                    | "points"
+                    | "fill"
+                    | "stroke"
+                    | "stroke-width"
+                    | "opacity"
+                    | "font-size"
+                    | "transform"
+            ) && !a.value().to_ascii_lowercase().contains("url")
+        })
+    })
+}
+impl Axon {
+    pub fn markdown(
+        &mut self,
+        id: &str,
+        s: &str,
+        attachments: &V,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (s, mut images) = self.math.prepare(s);
+        self.math(cx);
+        if let Some(map) = attachments.as_object() {
+            for (name, entry) in map.iter().take(16) {
+                for (mime, kind) in [
+                    ("image/png", ImageFormat::Png),
+                    ("image/jpeg", ImageFormat::Jpeg),
+                ] {
+                    if let Some(value) = entry.get(mime)
+                        && let Some(image) = decode_raster(&lines(value), kind)
+                    {
+                        images.insert(format!("attachment:{name}"), image);
+                        break;
+                    }
+                }
+            }
+        }
+
+        component::text::TextView::markdown(
+            SharedString::from(format!("md-view-{id}")),
+            s.to_owned(),
+        )
         .scrollable(false)
         .on_link_click(|url, _, _, cx| {
             if url.starts_with("https://") || url.starts_with("http://") {
                 cx.open_url(url)
             }
         })
-        .image_source(|_| {
+        .image_source(move |url| {
+            if let Some(image) = images.get(url.as_ref()) {
+                return image.clone().into();
+            }
             Arc::new(Image::from_bytes(
                 ImageFormat::Svg,
                 b"<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>".to_vec(),
@@ -17,6 +126,7 @@ pub fn markdown(id: &str, s: &str) -> AnyElement {
             .into()
         })
         .into_any_element()
+    }
 }
 fn plain(o: &V) -> String {
     let d = &o["data"];
@@ -45,9 +155,11 @@ fn plain(o: &V) -> String {
                         .replace("</th>", "  "),
                     "",
                 )
-                .split_whitespace()
+                .lines()
+                .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|l| !l.is_empty())
                 .collect::<Vec<_>>()
-                .join(" ")
+                .join("\n")
         }
         _ if d.get("text/latex").is_some() => lines(&d["text/latex"]),
         _ => lines(&d["text/plain"]),
@@ -58,7 +170,7 @@ fn plain(o: &V) -> String {
         .to_string()
 }
 impl Axon {
-    pub fn outputs(&self, c: &Cell, i: usize, cx: &Context<Self>) -> AnyElement {
+    pub fn outputs(&mut self, c: &Cell, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let mut output = col()
             .id(format!("outputs-{i}"))
             .mt_2()
@@ -91,11 +203,7 @@ impl Axon {
             .find(|(m, _, _)| d.get(*m).is_some())
             {
                 let raw = lines(&d[mime]);
-                if raw.len() < 32 * 1024 * 1024
-                    && let Ok(bytes) =
-                        base64::engine::general_purpose::STANDARD.decode(raw.replace('\n', ""))
-                {
-                    let image = Arc::new(Image::from_bytes(format, bytes));
+                if let Some(image) = decode_raster(&raw, format) {
                     output = output
                         .child(
                             img(image.clone())
@@ -112,7 +220,7 @@ impl Axon {
                                         s.message = if p.exists() {
                                             "Image already exists".into()
                                         } else {
-                                            atomic(&p, &image.bytes, None)
+                                            axon_notebook::create_new(&p, &image.bytes)
                                                 .map(|_| format!("Saved {}", p.display()))
                                                 .unwrap_or_else(|e| e.to_string())
                                         };
@@ -123,11 +231,75 @@ impl Axon {
                     continue;
                 }
             }
+            if let Some(raw) = d["image/svg+xml"].as_str()
+                && safe_svg(raw)
+            {
+                output = output.child(
+                    img(Arc::new(Image::from_bytes(
+                        ImageFormat::Svg,
+                        raw.as_bytes().to_vec(),
+                    )))
+                    .object_fit(ObjectFit::Contain)
+                    .w_full()
+                    .h(px(280.)),
+                );
+                continue;
+            }
+            if d.get("text/latex").is_some() {
+                let mut expr = lines(&d["text/latex"]);
+                if !expr.contains('$') {
+                    expr = ["$$", &expr, "$$"].concat()
+                }
+                output = output.child(self.markdown(&id, &expr, &V::Null, cx));
+                continue;
+            }
             if d.get("text/markdown").is_some() {
-                output = output.child(markdown(&id, &lines(&d["text/markdown"])));
+                output =
+                    output.child(self.markdown(&id, &lines(&d["text/markdown"]), &V::Null, cx));
                 continue;
             }
             let text = plain(o);
+            if o["output_type"] == "error" {
+                static LOCATION: std::sync::LazyLock<regex::Regex> =
+                    std::sync::LazyLock::new(|| {
+                        regex::Regex::new(r"Cell In\[(\d+)\], line (\d+)").unwrap()
+                    });
+                for (j, capture) in LOCATION.captures_iter(&text).take(8).enumerate() {
+                    let count = capture[1].parse::<u64>().unwrap_or_default();
+                    let line = capture[2].parse::<u32>().unwrap_or(1);
+                    if let Some(index) = self
+                        .tab()
+                        .book
+                        .cells
+                        .iter()
+                        .position(|c| c.data["execution_count"] == count)
+                    {
+                        output = output.child(
+                            hit(format!("{id}-jump-{j}"))
+                                .child(label(
+                                    format!("Go to cell {} · line {line}", index + 1),
+                                    BLUE,
+                                ))
+                                .on_click(cx.listener(move |s, _, w, cx| {
+                                    s.current().jump(index);
+                                    s.action("Edit", w, cx);
+                                    if let Some(editor) = s.editor(w, cx) {
+                                        editor.update(cx, |e, cx| {
+                                            e.set_cursor_position(
+                                                component::input::Position::new(
+                                                    line.saturating_sub(1),
+                                                    0,
+                                                ),
+                                                w,
+                                                cx,
+                                            )
+                                        })
+                                    }
+                                })),
+                        )
+                    }
+                }
+            }
             let truncated = text.len() > 4096 || text.lines().count() > 32;
             let preview = if truncated && !expand {
                 text.chars()
@@ -169,5 +341,33 @@ impl Axon {
                     )
         }
         output.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{json, plain, safe_svg};
+    #[test]
+    fn svg_subset() {
+        assert!(safe_svg(
+            "<svg width='24' height='24'><path d='M0 0L4 4'/></svg>"
+        ));
+        for payload in [
+            "<script>alert(1)</script>",
+            "<image href='file:///etc/passwd'/>",
+            "<rect onclick='x'/>",
+            "<path fill='url(http://x)'/>",
+        ] {
+            assert!(!safe_svg(&format!(
+                "<svg width='32' height='32'>{payload}</svg>"
+            )));
+        }
+    }
+    #[test]
+    fn strips_ansi() {
+        assert_eq!(
+            plain(&json!({"output_type":"stream","text":"\u{1b}[31mHi\u{1b}[0m"})),
+            "Hi"
+        )
     }
 }

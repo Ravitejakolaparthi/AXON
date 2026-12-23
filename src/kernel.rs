@@ -12,15 +12,22 @@ pub fn bridge_python() -> PathBuf {
     if let Some(path) = std::env::var_os("AXON_PYTHON") {
         return path.into();
     }
-    let installed = PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-        .join(".local/share/axon/venv/bin/python");
-    [
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".venv/bin/python"),
-        installed,
-    ]
-    .into_iter()
-    .find(|p| p.is_file())
-    .unwrap_or_else(|| "python3".into())
+    let exe = std::env::current_exe().unwrap_or_default();
+    if let Some(bin) = exe.parent() {
+        if bin.ends_with("target/debug") || bin.ends_with("target/release") {
+            let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".venv/bin/python");
+            if dev.is_file() {
+                return dev;
+            }
+        }
+        if let Some(prefix) = bin.parent() {
+            let venv = prefix.join("share/axon/venv/bin/python");
+            if venv.is_file() {
+                return venv;
+            }
+        }
+    }
+    "python3".into()
 }
 
 pub fn worker(dir: &Path, tx: Sender<V>, rx: Receiver<V>) -> Result<()> {

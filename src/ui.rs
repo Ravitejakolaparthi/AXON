@@ -45,6 +45,7 @@ pub fn button(
 ) -> Stateful<Div> {
     let mut b = hit(format!("{cmd}-{text}"))
         .text_color(rgb(color))
+        .tooltip(move |w, cx| component::tooltip::Tooltip::new(cmd).build(w, cx))
         .flex_none()
         .whitespace_nowrap();
     if !name.is_empty() {
@@ -54,6 +55,17 @@ pub fn button(
         b = b.child(text.to_string())
     }
     b.on_click(cx.listener(move |s, _, w, cx| s.action(cmd, w, cx)))
+}
+#[derive(Clone)]
+struct CellDrag(usize, String);
+impl Render for CellDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        label("Move cell", TEXT).bg(rgb(BORDER)).p_2().rounded_sm()
+    }
+}
+pub struct Miniature {
+    source: std::sync::Weak<V>,
+    lines: Arc<Vec<(usize, u32)>>,
 }
 impl Axon {
     fn cell(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -135,7 +147,16 @@ impl Axon {
         if t.stale.contains(&k) {
             head = head.child(label("  stale?", GOLD))
         }
-        head = head.child(div().flex_1());
+        head = head.child(
+            div()
+                .id(("grip", i))
+                .h_full()
+                .flex_1()
+                .cursor_move()
+                .on_drag(CellDrag(t.id, k.clone()), |value, _, _, cx| {
+                    cx.new(|_| value.clone())
+                }),
+        );
         if active {
             head = head
                 .child(btn("Move up", "arrow-up", "", SUB))
@@ -160,6 +181,22 @@ impl Axon {
         ));
         let mut card = col()
             .id(format!("cell-{i}"))
+            .on_drop(cx.listener(move |s, drag: &CellDrag, w, cx| {
+                let t = s.current();
+                if t.id == drag.0
+                    && let Some(from) = t.book.cells.iter().position(|c| c.key == drag.1)
+                    && from != i
+                {
+                    t.checkpoint();
+                    let c = t.book.cells.remove(from);
+                    t.book.cells.insert(i, c);
+                    t.refresh();
+                    t.jump(i);
+                    s.focus.focus(w, cx);
+                    s.dirty(s.active, cx);
+                    cx.notify()
+                }
+            }))
             .w_full()
             .border_l_2()
             .border_color(rgb(border))
@@ -208,7 +245,7 @@ impl Axon {
                             s.action("Edit", w, cx)
                         }
                     }))
-                    .child(rich::markdown(&k, &c.source())),
+                    .child(self.markdown(&k, &c.source(), &c.data["attachments"], cx)),
             )
         } else {
             let lines = c.source().split('\n').count().clamp(1, 36);
@@ -316,12 +353,20 @@ impl Axon {
             }
             3 => {
                 head = head
+                    .child(button("Sort variables", "arrow-down-up", "", SUB, cx))
                     .child(button("Search variables", "search", "", SUB, cx))
                     .child(button("Variables", "refresh-cw", "", SUB, cx));
                 if t.lens.vars.is_empty() {
                     area = area.child(label("Run a cell to explore its variables.", SUB))
                 }
-                for (i, v) in t.lens.vars.iter().enumerate() {
+                let mut variables = t.lens.vars.iter().enumerate().collect::<Vec<_>>();
+                match t.lens.sort {
+                    1 => variables.sort_by_key(|(_, v)| v["name"].as_str()),
+                    2 => variables.sort_by_key(|(_, v)| v["type"].as_str()),
+                    3 => variables.sort_by_key(|(_, v)| std::cmp::Reverse(v["bytes"].as_u64())),
+                    _ => {}
+                }
+                for (i, v) in variables {
                     let name = v["name"].as_str().unwrap_or("").to_owned();
                     let kind = v["type"].as_str().unwrap_or("");
                     if !format!("{name} {kind}")
@@ -330,7 +375,9 @@ impl Axon {
                     {
                         continue;
                     }
-                    let detail = if v["shape"].is_array() {
+                    let detail = if v["shape"].is_array() && v["bytes"].is_null() {
+                        v["shape"].to_string()
+                    } else if v["shape"].is_array() {
                         format!(
                             "{}   {}   {} B",
                             v["shape"],
@@ -394,6 +441,7 @@ impl Axon {
         let t = self.tab();
         let n = t.visible.len().max(1);
         let list = t.list.clone();
+        let mut cache = t.mini_cache.borrow_mut();
         let data = t
             .visible
             .iter()
@@ -410,28 +458,42 @@ impl Axon {
                     SUB
                 };
                 let lines = if t.folds.input.contains(&c.key) {
-                    vec![(4, SUB)]
+                    Arc::new(vec![(4, SUB)])
+                } else if let Some(entry) = cache.get(&c.key)
+                    && entry.source.as_ptr() == Arc::as_ptr(&c.data)
+                {
+                    entry.lines.clone()
                 } else {
-                    c.source()
-                        .lines()
-                        .take(9)
-                        .map(|s| {
-                            (
-                                s.len().clamp(2, 48),
-                                if !code {
-                                    PURPLE
-                                } else if s.trim().starts_with('#') {
-                                    SUB
-                                } else if s.contains("import") || s.contains("def ") {
-                                    BLUE
-                                } else if s.contains('=') {
-                                    CYAN
-                                } else {
-                                    0x697594
-                                },
-                            )
-                        })
-                        .collect()
+                    let lines = Arc::new(
+                        c.source()
+                            .lines()
+                            .take(9)
+                            .map(|s| {
+                                (
+                                    s.len().clamp(2, 48),
+                                    if !code {
+                                        PURPLE
+                                    } else if s.trim().starts_with('#') {
+                                        SUB
+                                    } else if s.contains("import") || s.contains("def ") {
+                                        BLUE
+                                    } else if s.contains('=') {
+                                        CYAN
+                                    } else {
+                                        0x697594
+                                    },
+                                )
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                    cache.insert(
+                        c.key.clone(),
+                        Miniature {
+                            source: Arc::downgrade(&c.data),
+                            lines: lines.clone(),
+                        },
+                    );
+                    lines
                 };
                 (lines, status, !c.outputs().is_empty(), i == t.current)
             })
@@ -447,6 +509,31 @@ impl Axon {
         };
         div()
             .id("map")
+            .tooltip({
+                let entity = cx.weak_entity();
+                move |w, cx| {
+                    let text = entity
+                        .upgrade()
+                        .and_then(|s| {
+                            let t = s.read(cx).tab();
+                            let bounds = t.list.viewport_bounds();
+                            let fraction = ((w.mouse_position().y - bounds.origin.y)
+                                / bounds.size.height)
+                                .clamp(0., 0.9999);
+                            let i = *t
+                                .visible
+                                .get((fraction * t.visible.len() as f32) as usize)?;
+                            let preview = t.book.cells[i]
+                                .source()
+                                .chars()
+                                .take(120)
+                                .collect::<String>();
+                            Some(format!("Cell {}   ·   {}", i + 1, preview))
+                        })
+                        .unwrap_or_default();
+                    component::tooltip::Tooltip::new(text).build(w, cx)
+                }
+            })
             .w(px(self.settings.minimap))
             .h_full()
             .flex_none()
@@ -468,7 +555,35 @@ impl Axon {
                         let step = bounds.size.height / n as f32;
                         let width = bounds.size.width;
                         let top = list.logical_scroll_top().item_ix;
+                        let mut end = top;
+                        while end < n
+                            && list
+                                .bounds_for_item(end)
+                                .is_some_and(|b| b.origin.y < bounds.bottom())
+                        {
+                            end += 1
+                        }
+                        let rect = Bounds::new(
+                            bounds.origin + point(px(0.), step * top as f32),
+                            size(width, (step * (end - top).max(1) as f32).max(px(3.))),
+                        );
+                        w.paint_quad(fill(rect, rgb(0x141823)));
+                        w.paint_quad(fill(
+                            Bounds::new(rect.origin, size(width, px(1.))),
+                            rgb(0x414965),
+                        ));
+                        w.paint_quad(fill(
+                            Bounds::new(
+                                point(rect.origin.x, rect.bottom() - px(1.)),
+                                size(width, px(1.)),
+                            ),
+                            rgb(0x414965),
+                        ));
+                        let stride = (n / 350).max(1);
                         for (j, (lines, status, output, active)) in data.iter().enumerate() {
+                            if j % stride != 0 && !*active && *status != RED && *status != GOLD {
+                                continue;
+                            }
                             let p = bounds.origin + point(px(0.), step * j as f32);
                             let mut paint =
                                 |x: f32, y: Pixels, b: Pixels, h: Pixels, color: u32| {
@@ -477,16 +592,21 @@ impl Axon {
                                         rgb(color),
                                     ))
                                 };
-                            if j == top || *active {
-                                paint(
-                                    0.,
-                                    px(0.),
-                                    width,
-                                    step.min(px(45.)),
-                                    if *active { 0x252e47 } else { RAISED },
-                                )
+                            if *active {
+                                paint(0., px(0.), width, step.min(px(45.)), 0x252e47)
                             }
                             paint(0., px(0.), px(2.), step.min(px(34.)), *status);
+                            if step <= px(3.)
+                                && let Some((n, color)) = lines.first()
+                            {
+                                paint(
+                                    5.,
+                                    px(0.),
+                                    (width - px(8.)) * (*n as f32 / 48.),
+                                    (step * stride as f32).max(px(0.75)),
+                                    *color,
+                                )
+                            }
                             for (l, (len, color)) in lines.iter().enumerate() {
                                 let y = px(3. + l as f32 * 3.);
                                 if y >= step {
@@ -534,7 +654,17 @@ impl Render for Axon {
             self.prompt("Complete", opts, "", w, cx)
         }
         if self.tab().prompt.is_some() && self.dialog.is_none() {
-            self.prompt("Input", vec![], "", w, cx)
+            self.prompt(
+                if self.tab().password {
+                    "Password"
+                } else {
+                    "Input"
+                },
+                vec![],
+                "",
+                w,
+                cx,
+            )
         }
         let t = self.tab();
         let current = t.current;
@@ -662,6 +792,25 @@ impl Render for Axon {
         if !self.zen {
             center = center.child(tools)
         }
+        if t.path.is_none()
+            && t.book.cells.len() == 1
+            && t.book.cells[0].source().is_empty()
+            && !self.zen
+        {
+            center = center.child(
+                row()
+                    .px_5()
+                    .pt_4()
+                    .pb_1()
+                    .gap_3()
+                    .child(label("Write. Execute. Visualize. Understand.", TEXT).text_size(px(16.)))
+                    .child(div().flex_1())
+                    .child(
+                        label("Ctrl+Enter   Run     /     Ctrl+Shift+P   Commands", SUB)
+                            .text_size(px(11.)),
+                    ),
+            );
+        }
         if t.visible.is_empty() {
             center = center.child(button(
                 "Insert below",
@@ -728,7 +877,7 @@ impl Render for Axon {
             .child(label(
                 format!("●  {}", t.state),
                 match t.state.as_str() {
-                    "Busy" | "Starting" => GOLD,
+                    "Busy" | "Starting" | "Recording" | "Inspecting" => GOLD,
                     "Idle" => GREEN,
                     _ => SUB,
                 },
@@ -788,7 +937,7 @@ impl Render for Axon {
         if let Some(d) = &self.dialog {
             let hint = match d.kind.as_str() {
                 "Settings" => "Code font size · More options in settings.toml",
-                "Input" => t.prompt.as_deref().unwrap_or("Input"),
+                "Input" | "Password" => t.prompt.as_deref().unwrap_or("Input"),
                 "Python environment" => "Select Python or type an absolute executable path",
                 "Open" => "Open notebook or directory • type a path",
                 "Visualize" => "Record",
