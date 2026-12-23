@@ -1,0 +1,279 @@
+"""Local v1 JSON-lines bridge. The main thread exclusively owns all ZMQ sockets."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+from pathlib import Path
+from queue import Empty, Full, Queue
+
+from jupyter_client import KernelManager
+from jupyter_client.kernelspec import KernelSpecManager
+
+OUTPUTS = {
+    "stream",
+    "display_data",
+    "execute_result",
+    "error",
+    "update_display_data",
+    "clear_output",
+}
+MIME = "application/vnd.axon+json"
+
+
+def emit(event, **fields):
+    print(json.dumps(dict(v=1, event=event, **fields), allow_nan=False), flush=True)
+
+
+def environments():
+    paths = [sys.executable, "/usr/bin/python3", ".venv/bin/python", "venv/bin/python"]
+    for k in ("VIRTUAL_ENV", "CONDA_PREFIX"):
+        if k in os.environ:
+            paths.append(os.environ[k] + "/bin/python")
+    for root in ("miniconda3/envs", "anaconda3/envs", ".conda/envs", ".virtualenvs"):
+        paths.extend((Path.home() / root).glob("*/bin/python"))
+    for spec in KernelSpecManager().get_all_specs().values():
+        if spec["spec"].get("language") == "python":
+            paths.append(spec["spec"]["argv"][0])
+    return list(dict.fromkeys(os.path.abspath(p) for p in paths if os.path.isfile(p)))
+
+
+class Bridge:
+    def __init__(self):
+        self.work = Queue(64)
+        self.signals = Queue(16)
+        self.dead = threading.Event()
+        self.km = None
+        self.directory = None
+        self.loaded = False
+        self.cancel = False
+
+    def read(self):
+        try:
+            for line in sys.stdin:
+                try:
+                    msg = json.loads(line)
+                    if (
+                        not isinstance(msg, dict)
+                        or msg.get("v") != 1
+                        or msg.get("cmd")
+                        not in (
+                            "run",
+                            "inspect",
+                            "variables",
+                            "interrupt",
+                            "restart",
+                            "input",
+                            "stop",
+                        )
+                    ):
+                        raise ValueError("Invalid v1 request")
+                    if msg["cmd"] == "stop":
+                        break
+                    dest = (
+                        self.signals
+                        if msg["cmd"] in ("interrupt", "input", "restart")
+                        else self.work
+                    )
+                    dest.put_nowait(msg)
+                except (ValueError, Full) as exc:
+                    emit("warning", message=str(exc) or "Queue full")
+        finally:
+            self.dead.set()
+
+    def start(self, python):
+        if self.km:
+            return
+        emit("starting")
+        self.directory = tempfile.TemporaryDirectory(prefix="axon-")
+        base = self.directory.name
+        self.km = KernelManager(
+            transport="ipc",
+            ip=base + "/socket",
+            connection_file=base + "/connection.json",
+            cache_ports=False,
+        )
+        self.km.kernel_spec.argv = [
+            python,
+            "-m",
+            "ipykernel_launcher",
+            "-f",
+            "{connection_file}",
+        ]
+        env = dict(
+            os.environ,
+            MPLBACKEND="module://matplotlib_inline.backend_inline",
+            PYTHONSAFEPATH="1",
+        )
+        self.km.start_kernel(
+            stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=env
+        )
+        self.client = self.km.client()
+        self.client.start_channels()
+        self.client.wait_for_ready(timeout=25)
+        self.execute(
+            "import importlib.util as _au\nif _au.find_spec('matplotlib'):\n get_ipython().run_line_magic('matplotlib','inline')\ndel _au"
+        )
+        emit("ready", pid=self.km.provisioner.pid)
+
+    def close(self):
+        if self.km:
+            try:
+                if getattr(self, "client", None):
+                    self.client.stop_channels()
+                if self.km.has_kernel:
+                    self.km.shutdown_kernel(now=True)
+            finally:
+                self.directory.cleanup()
+                self.km = None
+                self.client = None
+                self.loaded = False
+
+    def signal(self):
+        if self.dead.is_set():
+            raise SystemExit
+        while not self.signals.empty():
+            m = self.signals.get_nowait()
+            if m["cmd"] == "input":
+                if self.km:
+                    self.client.input(m["text"])
+            else:
+                while not self.work.empty():
+                    self.work.get_nowait()
+                self.cancel = True
+                if m["cmd"] == "restart":
+                    raise InterruptedError
+                if self.km:
+                    self.km.interrupt_kernel()
+                emit("cancelled")
+
+    def execute(self, code, key=None):
+        c = self.client
+        internal = key is None
+        mid = c.execute(
+            code,
+            silent=internal,
+            store_history=not internal,
+            allow_stdin=not internal,
+            stop_on_error=False,
+        )
+        reply = None
+        idle = False
+        result = None
+        check = time.monotonic()
+        while not idle or reply is None:
+            self.signal()
+            if time.monotonic() - check > 0.4:
+                check = time.monotonic()
+                if not self.km.is_alive():
+                    raise RuntimeError(
+                        "Kernel exited. Run again to start a fresh kernel."
+                    )
+            if reply is None and c.shell_channel.msg_ready():
+                msg = c.get_shell_msg()
+                if msg["parent_header"].get("msg_id") == mid:
+                    reply = msg["content"]
+            if c.stdin_channel.msg_ready():
+                msg = c.get_stdin_msg()
+                if msg["parent_header"].get("msg_id") == mid:
+                    emit("prompt", key=key, **msg["content"])
+            try:
+                msg = c.get_iopub_msg(timeout=0.03)
+            except Empty:
+                continue
+            if msg["parent_header"].get("msg_id") != mid:
+                continue
+            kind, data = msg["msg_type"], msg["content"]
+            if kind == "status" and data["execution_state"] == "idle":
+                idle = True
+            elif internal:
+                if kind == "display_data":
+                    result = data["data"].get(MIME)
+            elif kind in OUTPUTS:
+                emit("output", key=key, output=dict(data, output_type=kind))
+        if internal and reply["status"] != "ok":
+            raise ValueError(reply.get("ename", "") + ": " + reply.get("evalue", ""))
+        return result if internal else reply
+
+    def lens(self, m):
+        if not self.loaded:
+            src = Path(__file__).with_name("lens.py").read_text()
+            self.execute(f"_axon={{'__name__':'_axon'}};exec({src!r},_axon)")
+            self.loaded = True
+        return self.execute(f"_axon['request'](get_ipython().user_ns,{m!r})")
+
+    def handle(self, m):
+        key = m["key"]
+        self.cancel = False
+        self.start(m["python"])
+        if m["cmd"] != "run":
+            emit("lens", key=key, data=self.lens(m))
+            return
+        emit("busy", key=key)
+        mode = m.get("mode", "normal")
+        tracing = mode in ("visualize", "inspect")
+        if tracing:
+            self.lens(
+                dict(
+                    cmd="begin",
+                    mode=mode,
+                    limit=m.get("limit", 512),
+                    budget=m.get("budget", 256),
+                )
+            )
+        start = time.perf_counter()
+        try:
+            reply = self.execute(m["code"], key)
+        finally:
+            duration = time.perf_counter() - start
+            if tracing and self.km.is_alive() and not self.dead.is_set():
+                emit("lens", key=key, data=self.lens({"cmd": "end"}))
+        emit(
+            "done",
+            key=key,
+            count=reply.get("execution_count"),
+            status=reply["status"],
+            seconds=duration,
+        )
+        if not self.cancel and m.get("refresh"):
+            emit("lens", key=key, data=self.lens({"cmd": "variables"}))
+
+    def run(self):
+        threading.Thread(target=self.read, daemon=True).start()
+        try:
+            while not self.dead.is_set():
+                try:
+                    self.signal()
+                    try:
+                        m = self.work.get(timeout=0.1)
+                    except Empty:
+                        if self.km and not self.km.is_alive():
+                            raise RuntimeError("Kernel exited. Run again to restart.")
+                        continue
+                    self.handle(m)
+                except InterruptedError:
+                    self.close()
+                    emit("reset")
+                except ValueError as exc:
+                    emit("warning", message=str(exc))
+                except Exception as exc:
+                    traceback.print_exc()
+                    self.close()
+                    emit(
+                        "crash",
+                        message=str(exc)
+                        + " Check that the selected Python has ipykernel.",
+                    )
+        finally:
+            self.close()
+
+
+if __name__ == "__main__":
+    if "--list" in sys.argv:
+        print(json.dumps(environments()))
+    else:
+        Bridge().run()
