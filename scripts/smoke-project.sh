@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cargo build --locked --features ui-smoke
+# Use the workspace filesystem. Some Linux desktops disable Trash on /tmp.
+run_dir=$(mktemp -d "$PWD/target/project-test.XXXXXXXX")
+if command -v gio >/dev/null; then
+    export XDG_DATA_HOME="$run_dir/data" GIO_USE_VFS=local AXON_TEST_TRASH=1 TMPDIR="$run_dir"
+    mkdir -p "$XDG_DATA_HOME"
+fi
+AXON_HOME="$run_dir/settings" AXON_PROJECT_TEST=1 target/debug/axon "$run_dir" 2>&1 | tee "$run_dir/project.log"
+grep -q 'AXON PROJECT PASS' "$run_dir/project.log"

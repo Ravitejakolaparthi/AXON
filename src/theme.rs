@@ -229,19 +229,10 @@ impl Axon {
                 return;
             }
         };
-        apply(&self.settings, cx);
-        for tab in &mut self.tabs {
-            tab.list.remeasure();
-            tab.mini_cache.borrow_mut().clear()
+        self.apply_interface(w, cx);
+        if self.prefs.is_none() {
+            self.save_settings();
         }
-        let saved = toml::to_string_pretty(&self.settings)
-            .map_err(anyhow::Error::from)
-            .and_then(|s| atomic(&home().join("settings.toml"), s.as_bytes(), None));
-        self.message = match saved {
-            Ok(()) => "Settings saved".into(),
-            Err(e) => format!("Could not save settings • {e}"),
-        };
-        w.refresh();
     }
 }
 #[cfg(test)]

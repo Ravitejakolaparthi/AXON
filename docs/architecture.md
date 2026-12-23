@@ -35,3 +35,11 @@ The UI thread selects one palette in `src/theme.rs`. GPUI Kit consumes the same 
 Each shell runs in a separate PTY managed by `alacritty_terminal` 0.26. A terminal event loop owns the PTY and a bounded channel coalesces redraw requests. The GPUI canvas snapshots visible spans and releases the grid lock before shaping and painting. Hidden sessions retain their scrollback and continue processing output. Dropping a session sends a shutdown message. PTY escape sequences cannot read or write the system clipboard. Multiline pastes require confirmation when bracketed paste is unavailable.
 
 Shell and notebook state are independent. Shell processes start on explicit request, with the explorer directory as the working directory. The kernel Python selector has no effect on running shells.
+
+## Projects and preferences
+
+`src/project.rs` owns folder roots, expansion, selection and file actions. GPUI renders the visible rows in a virtual list. Directory reads run on the background executor. Each refresh has a sequence number so an older result cannot replace a newer tree. Workspace search builds a separate results table indexed by displayed paths and line labels. Clicking a match opens the file, then focuses the corresponding cell and byte range once the editor exists.
+
+A UTF-8 text tab reuses one internal editor cell. Normal saves serialize its text. Recovery writes use the notebook snapshot format. Notebook structural actions are disabled for text tabs. Copies stage data in the destination directory. Moves and the final copy step use Linux no-replace rename. The native chooser uses GPUI's desktop portal support. The command palette also accepts typed paths.
+
+`src/preferences.rs` keeps an in-memory copy of the last applied settings while the popup is open. Preview changes update the UI, Apply saves the current values as the new baseline, and Cancel restores that baseline.

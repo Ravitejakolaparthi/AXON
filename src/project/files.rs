@@ -1,0 +1,347 @@
+//! Local project operations. Never follow links during recursive scans or copies.
+use super::*;
+use anyhow::{Context as _, ensure};
+use rustix::fs::{CWD, RenameFlags, renameat_with};
+
+pub fn notebook(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("ipynb"))
+}
+pub fn read_document(path: &Path) -> anyhow::Result<(Book, Vec<u8>)> {
+    let meta = path.metadata()?;
+    ensure!(meta.is_file(), "Select a regular file");
+    let is_book = notebook(path);
+    ensure!(
+        is_book || meta.len() <= 8 * 1024 * 1024,
+        "Text editor limit is 8 MiB"
+    );
+    let bytes = fs::read(path)?;
+    let book = if is_book {
+        Book::parse(&bytes)?
+    } else {
+        ensure!(
+            !bytes.contains(&0),
+            "Binary file • text editing unavailable"
+        );
+        let source = std::str::from_utf8(&bytes).context("This file isn't UTF-8 text")?;
+        let mut b = Book::default();
+        let python = path.extension().is_some_and(|x| x == "py" || x == "pyi");
+        b.cells = vec![Cell::new(
+            if python { "code" } else { "raw" },
+            &source.replace("\r\n", "\n"),
+        )];
+        b
+    };
+    Ok((book, bytes))
+}
+pub fn text_bytes(book: &Book, original: Option<&[u8]>) -> Vec<u8> {
+    let text = book.cells[0].source();
+    if original.is_some_and(|b| b.windows(2).any(|v| v == b"\r\n")) {
+        text.replace("\r\n", "\n")
+            .replace('\n', "\r\n")
+            .into_bytes()
+    } else {
+        text.into_bytes()
+    }
+}
+pub fn child(parent: &Path, name: &str) -> anyhow::Result<PathBuf> {
+    let name = name.trim();
+    ensure!(
+        !name.is_empty()
+            && name != "."
+            && name != ".."
+            && !name.contains('/')
+            && !name.chars().any(char::is_control),
+        "Enter a single file or folder name"
+    );
+    Ok(parent.join(name))
+}
+pub fn create(path: &Path, folder: bool) -> anyhow::Result<()> {
+    if folder {
+        fs::create_dir(path)?
+    } else {
+        let bytes = if notebook(path) {
+            Book::default().encode(false)?
+        } else {
+            vec![]
+        };
+        axon_notebook::create_new(path, &bytes)?;
+    }
+    Ok(())
+}
+pub fn relocate(from: &Path, to: &Path) -> anyhow::Result<()> {
+    ensure!(!to.starts_with(from), "Choose another destination");
+    renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)
+        .context("Cannot move item without replacing a destination")?;
+    Ok(())
+}
+fn copy_inside(from: &Path, to: &Path, depth: usize) -> anyhow::Result<()> {
+    ensure!(depth <= 80, "Folder is nested too deeply");
+    let meta = fs::symlink_metadata(from)?;
+    if meta.is_file() {
+        fs::copy(from, to)?;
+    } else if meta.is_dir() {
+        fs::create_dir(to)?;
+        for child in fs::read_dir(from)? {
+            let child = child?;
+            copy_inside(&child.path(), &to.join(child.file_name()), depth + 1)?
+        }
+        fs::set_permissions(to, meta.permissions())?;
+    } else {
+        anyhow::bail!("Skipping links and special files • copy cancelled")
+    }
+    Ok(())
+}
+pub fn copy(from: &Path, to: &Path) -> anyhow::Result<()> {
+    ensure!(
+        !to.starts_with(from),
+        "Can't copy into the same location or a descendant"
+    );
+    let tmp = tempfile::Builder::new()
+        .prefix(".axon-copy-")
+        .tempdir_in(to.parent().unwrap())?;
+    let staged = tmp.path().join("item");
+    copy_inside(from, &staged, 0)?;
+    relocate(&staged, to)
+}
+pub fn trash(path: &Path) -> anyhow::Result<()> {
+    let res = std::process::Command::new("gio")
+        .arg("trash")
+        .arg("--")
+        .arg(path)
+        .output()
+        .context("Install gio for trash support")?;
+    ensure!(
+        res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    Ok(())
+}
+pub fn entries(dir: &Path, hidden: bool) -> std::io::Result<Vec<(PathBuf, bool, bool)>> {
+    let mut items = Vec::new();
+    for entry in fs::read_dir(dir)?.flatten() {
+        if !hidden && entry.file_name().as_encoded_bytes().starts_with(b".") {
+            continue;
+        }
+        let Ok(ty) = entry.file_type() else { continue };
+        items.push((entry.path(), ty.is_dir(), ty.is_symlink()));
+    }
+    items.sort_by_cached_key(|(path, dir, _)| {
+        (
+            !*dir,
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase(),
+        )
+    });
+    Ok(items)
+}
+#[derive(Clone, PartialEq)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub depth: usize,
+    pub folder: bool,
+    pub link: bool,
+    pub error: bool,
+}
+pub fn visible(roots: Vec<PathBuf>, expanded: HashSet<PathBuf>, hidden: bool) -> Vec<Entry> {
+    let mut stack: Vec<_> = roots
+        .into_iter()
+        .rev()
+        .map(|path| (path, true, false, 0))
+        .collect();
+    let mut rows = Vec::new();
+    while let Some((path, folder, link, depth)) = stack.pop() {
+        let mut error = false;
+        if folder && expanded.contains(&path) {
+            match entries(&path, hidden) {
+                Ok(children) => stack.extend(
+                    children
+                        .into_iter()
+                        .rev()
+                        .map(|(p, d, l)| (p, d, l, depth + 1)),
+                ),
+                Err(_) => error = true,
+            }
+        }
+        rows.push(Entry {
+            path,
+            depth,
+            folder,
+            link,
+            error,
+        });
+    }
+    rows
+}
+#[derive(Clone)]
+pub struct Match {
+    pub path: PathBuf,
+    pub cell: usize,
+    pub start: usize,
+    pub len: usize,
+}
+pub fn search(
+    roots: Vec<PathBuf>,
+    hidden: bool,
+    query: Option<String>,
+) -> (Vec<String>, HashMap<String, Match>, bool) {
+    let regex = query.as_ref().and_then(|q| {
+        regex::RegexBuilder::new(&regex::escape(q))
+            .case_insensitive(true)
+            .build()
+            .ok()
+    });
+    let mut results = vec![];
+    let mut locations = HashMap::new();
+    let mut files = 0;
+    let mut bytes = 0;
+    let mut stack: Vec<_> = roots.iter().rev().map(|p| (p.clone(), p)).collect();
+    while let Some((dir, root)) = stack.pop() {
+        let Ok(children) = entries(&dir, hidden) else {
+            continue;
+        };
+        for (path, folder, link) in children {
+            if link {
+                continue;
+            }
+            if folder {
+                if !matches!(
+                    path.file_name().and_then(|x| x.to_str()),
+                    Some(
+                        ".git"
+                            | ".venv"
+                            | "__pycache__"
+                            | "node_modules"
+                            | "target"
+                            | ".ipynb_checkpoints"
+                            | "venv"
+                            | ".cache"
+                    )
+                ) {
+                    stack.push((path, root));
+                }
+                continue;
+            }
+            files += 1;
+            if files > 25_000 || bytes > 96 * 1024 * 1024 || results.len() >= 500 && query.is_some()
+            {
+                return (results, locations, true);
+            }
+            let rel = path.strip_prefix(root).unwrap().to_string_lossy();
+            let name = if roots.len() > 1 {
+                format!("{}  /  {rel}", root.display())
+            } else {
+                rel.into_owned()
+            };
+            if let Some(regex) = &regex {
+                let Ok(meta) = path.metadata() else { continue };
+                if meta.len() > 4 * 1024 * 1024 || !meta.is_file() {
+                    continue;
+                }
+                bytes += meta.len();
+                let Ok((book, _)) = read_document(&path) else {
+                    continue;
+                };
+                for (i, c) in book.cells.iter().enumerate() {
+                    let mut offset = 0;
+                    for (n, line) in c.source().split_inclusive('\n').enumerate() {
+                        if let Some(m) = regex.find(line) {
+                            let prefix = if notebook(&path) {
+                                format!(" · cell {}", i + 1)
+                            } else {
+                                String::new()
+                            };
+                            let label = format!(
+                                "{name}{prefix}:{}   {}",
+                                n + 1,
+                                line.trim().chars().take(96).collect::<String>()
+                            );
+                            results.push(label.clone());
+                            locations.insert(
+                                label,
+                                Match {
+                                    path: path.clone(),
+                                    cell: i,
+                                    start: offset + m.start(),
+                                    len: m.len(),
+                                },
+                            );
+                            if results.len() >= 500 {
+                                return (results, locations, true);
+                            }
+                        }
+                        offset += line.len();
+                    }
+                }
+            } else {
+                locations.insert(
+                    name.clone(),
+                    Match {
+                        path,
+                        cell: 0,
+                        start: 0,
+                        len: 0,
+                    },
+                );
+                results.push(name);
+            }
+        }
+    }
+    (results, locations, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{child, copy, create, fs, read_document, relocate, search, text_bytes, visible};
+    #[test]
+    fn tree_and_safe_operations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_owned();
+        let dir = root.join("data");
+        create(&dir, true).unwrap();
+        let book = dir.join("run.ipynb");
+        create(&book, false).unwrap();
+        assert!(read_document(&book).is_ok());
+        assert!(create(&book, false).is_err());
+        assert!(child(&dir, "../outside").is_err());
+        fs::write(dir.join(".secret"), "skip").unwrap();
+        fs::write(root.join("train.py"), "loss = 7\r\n").unwrap();
+        let rows = visible(
+            vec![root.clone()],
+            [root.clone(), dir.clone()].into(),
+            false,
+        );
+        assert_eq!(
+            rows.iter().map(|e| e.depth).collect::<Vec<_>>(),
+            vec![0, 1, 2, 1]
+        );
+        let (b, raw) = read_document(&root.join("train.py")).unwrap();
+        assert_eq!(text_bytes(&b, Some(&raw)), raw);
+        let (results, _, _) = search(vec![root.clone()], false, Some("LOSS".into()));
+        assert_eq!(results.len(), 1);
+        assert!(copy(&dir, &dir.join("invalid")).is_err());
+        let other = root.join("backup");
+        copy(&dir, &other).unwrap();
+        assert!(other.join("run.ipynb").exists());
+        assert!(relocate(&dir, &other).is_err());
+        assert!(book.exists());
+        relocate(&dir, &root.join("new")).unwrap();
+        assert!(root.join("new/run.ipynb").exists());
+    }
+    #[test]
+    fn binary_and_links_are_not_followed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path();
+        fs::write(p.join("binary"), [1, 0, 255]).unwrap();
+        assert!(read_document(&p.join("binary")).is_err());
+        std::os::unix::fs::symlink(p, p.join("loop")).unwrap();
+        assert_eq!(
+            visible(vec![p.into()], [p.into(), p.join("loop")].into(), true).len(),
+            3
+        );
+        assert!(copy(&p.join("loop"), &p.join("new")).is_err());
+    }
+}

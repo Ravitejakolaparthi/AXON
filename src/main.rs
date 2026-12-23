@@ -3,6 +3,8 @@ mod kernel;
 mod language;
 mod math;
 mod panel;
+mod preferences;
+mod project;
 mod rich;
 #[cfg(feature = "ui-smoke")]
 mod smoke;
@@ -37,11 +39,13 @@ struct Axon {
     math: math::Math,
     tabs: Vec<Tab>,
     active: usize,
+    rendered_tab: usize,
     next_id: usize,
     dir: PathBuf,
-    files: Vec<PathBuf>,
+    project: project::Project,
     session: Session,
     settings: Settings,
+    prefs: Option<preferences::Preferences>,
     dock: terminal::Dock,
     terminal_focus: FocusHandle,
     pending_paste: Option<(usize, String)>,
@@ -112,11 +116,14 @@ impl Axon {
             math: Default::default(),
             tabs: vec![],
             active: 0,
+            rendered_tab: 0,
             next_id: 1,
-            files: scan(&dir),
+            project: project::Project::new(&dir, &session, true, cx),
             dir,
             session,
+            mini: settings.show_minimap,
             settings,
+            prefs: None,
             dock: Default::default(),
             terminal_focus: cx.focus_handle(),
             pending_paste: None,
@@ -125,7 +132,7 @@ impl Axon {
             message: String::new(),
             side: 1,
             right: false,
-            mini: true,
+
             zen: false,
             clipboard: vec![],
             last_d: None,
@@ -145,6 +152,10 @@ impl Axon {
         if this.tabs.is_empty() {
             this.add(Book::default(), None, None)
         }
+        if let Some(path) = this.tab().path.clone() {
+            this.project.selected = path;
+        }
+        this.refresh_project(true, cx);
         let weak = cx.weak_entity();
         w.on_window_should_close(cx, move |w, cx| {
             weak.update(cx, |s, cx| {
@@ -224,6 +235,9 @@ impl Axon {
                         s.message = "External changes detected • Reopen or Save As".into();
                         cx.notify()
                     }
+                    if s.side == 1 {
+                        s.refresh_project(false, cx)
+                    }
                     if s.rss != rss {
                         s.rss = rss;
                         cx.notify()
@@ -257,6 +271,7 @@ impl Axon {
         self.active = self.tabs.len() - 1
     }
     fn persist(&mut self) {
+        self.project.save(&mut self.session);
         self.session.open = self.tabs.iter().filter_map(|t| t.path.clone()).collect();
         for t in &self.tabs {
             if let Some(p) = &t.path {
@@ -270,11 +285,15 @@ impl Axon {
     fn open(&mut self, p: PathBuf, cx: &mut Context<Self>) {
         if let Some(i) = self.tabs.iter().position(|t| t.path.as_ref() == Some(&p)) {
             self.active = i;
+            self.reveal_tab(cx);
+            cx.notify();
             return;
         }
         if p.is_dir() {
-            self.dir = p;
-            self.files = scan(&self.dir);
+            self.set_folder(p, false, cx);
+            return;
+        }
+        if !self.project.loading.insert(p.clone()) {
             return;
         }
         cx.spawn(async move |weak, cx| {
@@ -283,9 +302,20 @@ impl Axon {
                 .spawn(async move { (read_book(&p), p) })
                 .await;
             let _ = weak.update(cx, |s, cx| {
+                s.project.loading.remove(&r.1);
                 match r {
                     (Ok((b, bytes)), path) => {
+                        if s.tabs.len() == 1
+                            && s.tab().path.is_none()
+                            && s.tab().rev == 0
+                            && s.tab().tx.is_none()
+                            && s.tab().book.cells.len() == 1
+                            && s.tab().book.cells[0].source().is_empty()
+                        {
+                            s.tabs.clear();
+                        }
                         s.add(b, Some(path), Some(bytes));
+                        s.reveal_tab(cx);
                         s.message.clear()
                     }
                     (Err(e), _) => s.message = e.to_string(),
@@ -340,6 +370,12 @@ impl Axon {
         }
         let path = target.clone().unwrap_or_else(|| recovery(t.id));
         let (id, rev, book) = (t.id, t.rev, t.book.clone());
+        let text = t.is_text();
+        let original = t.original.clone();
+        if target.is_some() && !export && !strip && text == project::files::notebook(&path) {
+            self.message = "Choose an extension matching this file type".into();
+            return;
+        }
         let expected = if t.path.as_ref() == Some(&path) {
             t.original.clone()
         } else {
@@ -355,17 +391,24 @@ impl Axon {
         }
         t.saving = true;
         let named = target.is_some();
+        let expected_new = expected.is_none();
         cx.spawn(async move |weak, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let bytes = if export {
+                    let bytes = if text && named && !export && !strip {
+                        project::files::text_bytes(&book, original.as_deref().map(Vec::as_slice))
+                    } else if export {
                         book.script().into_bytes()
                     } else {
                         book.encode(strip)?
                     };
                     if named && !export && !strip {
-                        atomic(&recovery(id), &bytes, None)?;
+                        if text {
+                            atomic(&recovery(id), &book.encode(false)?, None)?
+                        } else {
+                            atomic(&recovery(id), &bytes, None)?;
+                        }
                     }
                     if named && expected.is_none() {
                         axon_notebook::create_new(&path, &bytes)?;
@@ -392,7 +435,6 @@ impl Axon {
                                     t.path = Some(p);
                                     t.original = Some(Arc::new(bytes));
                                     t.dirty = t.rev != rev;
-                                    s.files = scan(&s.dir);
                                 }
                             }
                         }
@@ -400,6 +442,9 @@ impl Axon {
                     }
                     if t.rev != rev {
                         s.dirty(i, cx)
+                    }
+                    if named && expected_new {
+                        s.refresh_project(false, cx)
                     }
                     cx.notify();
                 }
@@ -497,8 +542,7 @@ impl Axon {
     }
 }
 fn read_book(path: &Path) -> anyhow::Result<(Book, Vec<u8>)> {
-    let bytes = fs::read(path)?;
-    Ok((Book::parse(&bytes)?, bytes))
+    project::files::read_document(path)
 }
 fn scroll_test(view: Entity<Axon>, w: &mut Window, frame: usize, start: Instant) {
     w.on_next_frame(move |w, cx| {
@@ -533,6 +577,11 @@ fn main() {
         .nth(1)
         .map(PathBuf::from)
         .map(|p| std::path::absolute(&p).unwrap_or(p));
+    let mut session = Session::load();
+    if arg.is_some() {
+        session.roots.clear();
+        session.expanded.clear();
+    }
     let dir = arg
         .as_ref()
         .map(|p| {
@@ -542,9 +591,11 @@ fn main() {
                 p.parent().unwrap_or(p).into()
             }
         })
+        .or_else(|| session.roots.iter().find(|p| p.is_dir()).cloned())
         .unwrap_or_else(|| std::env::current_dir().unwrap());
+    let dir = dir.canonicalize().unwrap_or(dir);
     let mut settings = Settings::load();
-    let session = Session::load();
+
     let paths = match arg {
         Some(p) if !p.is_dir() => vec![p],
         Some(_) => vec![],
@@ -598,6 +649,10 @@ fn main() {
                 let view = cx.new(|cx| Axon::new(dir, paths, settings, session, w, cx));
                 if std::env::var_os("AXON_PROFILE_SCROLL").is_some() {
                     scroll_test(view.clone(), w, 0, Instant::now())
+                }
+                #[cfg(feature = "ui-smoke")]
+                if std::env::var_os("AXON_PROJECT_TEST").is_some() {
+                    project::smoke::start(view.clone(), w, cx);
                 }
                 #[cfg(feature = "ui-smoke")]
                 if std::env::var_os("AXON_RUN_TEST").is_some() {

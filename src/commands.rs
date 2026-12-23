@@ -2,6 +2,32 @@ use super::*;
 pub const COMMANDS: &[&str] = &[
     "New",
     "Open",
+    "Open folder",
+    "Add folder to workspace",
+    "Remove folder from workspace",
+    "Recent folders",
+    "Open path",
+    "Folder path",
+    "New notebook",
+    "New file",
+    "New folder",
+    "Rename",
+    "Move to Trash",
+    "Copy path",
+    "Copy relative path",
+    "Show in file manager",
+    "Open in terminal",
+    "Quick open",
+    "Search in files",
+    "Focus explorer",
+    "Reveal active file",
+    "Collapse folders",
+    "Refresh explorer",
+    "Next tab",
+    "Previous tab",
+    "Reopen closed tab",
+    "Close all tabs",
+    "Save all",
     "Recent",
     "Save",
     "Save As",
@@ -33,6 +59,7 @@ pub const COMMANDS: &[&str] = &[
     "Sidebar",
     "Minimap",
     "Settings",
+    "Keyboard shortcuts",
     "Terminal",
     "New terminal",
     "Split terminal",
@@ -99,6 +126,10 @@ impl Axon {
             InputState::new(w, cx)
                 .placeholder(match kind {
                     "Settings" => "Search settings",
+                    "Quick open" => "Search files by name or path",
+                    "Search in files" => "Search text across the workspace",
+                    "New file" => "train.py",
+                    "New folder" => "Folder name",
                     "Commands" => "Type a command",
                     "Font family" => "Search installed fonts",
                     "Terminal shell" => "Search shells or enter a path",
@@ -136,13 +167,48 @@ impl Axon {
     pub fn choices(&self, cx: &App) -> Vec<String> {
         let Some(d) = &self.dialog else { return vec![] };
         let s = d.field.read(cx).value().to_lowercase();
+        if d.kind == "Quick open" && !s.is_empty() {
+            let mut scored = d
+                .options
+                .iter()
+                .filter_map(|candidate| {
+                    let path = candidate.to_lowercase();
+                    let base = path.rsplit('/').next().unwrap_or_default();
+                    let rank = if base.starts_with(&s) {
+                        0
+                    } else if base.contains(&s) {
+                        1
+                    } else if path.contains(&s) {
+                        2
+                    } else {
+                        let mut chars = path.chars();
+                        if !s.chars().all(|ch| chars.any(|c| c == ch)) {
+                            return None;
+                        }
+                        3
+                    };
+                    Some((rank, path.len(), candidate))
+                })
+                .collect::<Vec<_>>();
+            scored.sort_unstable();
+            return scored
+                .into_iter()
+                .take(100)
+                .map(|(_, _, v)| v.clone())
+                .collect();
+        }
         d.options
             .iter()
             .filter(|x| x.to_lowercase().contains(&s))
             .take(
                 if matches!(
                     d.kind.as_str(),
-                    "Font family" | "Syntax colors" | "Commands" | "Terminal shell"
+                    "Font family"
+                        | "Syntax colors"
+                        | "Commands"
+                        | "Terminal shell"
+                        | "Quick open"
+                        | "Search results"
                 ) {
                     128
                 } else {
@@ -174,7 +240,8 @@ impl Axon {
             .unwrap_or(raw);
         let kind = d.kind.as_str();
         match kind {
-            "Terminal actions" | "Commands" | "Settings" | "Close window" | "Close tab"
+            "Workspace actions" | "Terminal actions" | "Commands" | "Settings" | "Close window"
+            | "Close tab"
                 if COMMANDS.contains(&value.as_str()) || d.options.contains(&value) =>
             {
                 if value == "Commands" {
@@ -182,12 +249,22 @@ impl Axon {
                 }
                 self.action(&value, w, cx)
             }
-            "Open" | "Recent" | "Quick open" | "Recover" if !value.is_empty() => {
+            "Quick open" | "Search results" => self.select_result(&value, cx),
+            "Search in files" if !value.is_empty() => self.search_project(Some(value), w, cx),
+            "New file" | "New folder" | "New notebook" | "Rename" | "Move to Trash?" => {
+                if let Err(e) = self.file_submit(kind, &value, cx) {
+                    self.message = format!("{e:#}")
+                }
+            }
+            "Folder path" | "Recent folders" | "Add folder path" if !value.is_empty() => {
+                self.set_folder(self.dir.join(value), kind == "Add folder path", cx)
+            }
+            "Open path" | "Recent" | "Recover" if !value.is_empty() => {
                 self.open(self.dir.join(value), cx)
             }
             "Save As" | "Export Python" | "Export stripped copy" if !value.is_empty() => {
                 let mut p = self.dir.join(value);
-                if p.extension().is_none() {
+                if p.extension().is_none() && !self.tab().is_text() {
                     p.set_extension(if kind == "Export Python" {
                         "py"
                     } else {
@@ -311,6 +388,7 @@ impl Axon {
                         self.send(json!({"cmd":"interrupt"}), cx);
                         self.current().prompt = None;
                     }
+                    self.project.active_prompt = None;
                     self.pending_paste = None;
                     self.dialog = None;
                     if terminal {
@@ -333,6 +411,10 @@ impl Axon {
             cx.notify();
             return;
         }
+        if self.prefs.is_some() {
+            self.settings_key(e, w, cx);
+            return;
+        }
         let key = format!(
             "{}{}{}{}",
             if m.control { "ctrl-" } else { "" },
@@ -340,17 +422,89 @@ impl Axon {
             if m.alt { "alt-" } else { "" },
             k
         );
+        if self.project.menu.take().is_some() {
+            cx.notify();
+            if k == "escape" {
+                cx.stop_propagation();
+                return;
+            }
+        }
         if self.terminal_key(e, &key, w, cx) {
             return;
         }
-        let editing = self.tab().editing;
+        if self
+            .project
+            .chord
+            .take()
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(4))
+        {
+            self.message.clear();
+            match key.as_str() {
+                "ctrl-o" | "o" => self.action("Open folder", w, cx),
+                "ctrl-w" => self.action("Close all tabs", w, cx),
+                "z" => self.action("Zen", w, cx),
+                "r" => self.action("Reveal active file", w, cx),
+                "p" => {
+                    if let Some(path) = self.tab().path.clone() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()))
+                    }
+                }
+                "s" => self.action("Save all", w, cx),
+                "ctrl-s" => self.action("Keyboard shortcuts", w, cx),
+                "escape" => {}
+                _ => self.message = "Unknown shortcut after Ctrl K".into(),
+            }
+            cx.stop_propagation();
+            w.prevent_default();
+            cx.notify();
+            return;
+        }
+        if key == "ctrl-k" {
+            self.project.chord = Some(Instant::now());
+            self.message = "Ctrl K   ·   Waiting for second key".into();
+            cx.spawn(async move |weak, cx| {
+                cx.background_executor().timer(Duration::from_secs(4)).await;
+                let _ = weak.update(cx, |s, cx| {
+                    if s.project
+                        .chord
+                        .is_some_and(|t| t.elapsed() >= Duration::from_secs(4))
+                    {
+                        s.project.chord = None;
+                        if s.message.starts_with("Ctrl K") {
+                            s.message.clear();
+                            cx.notify()
+                        }
+                    }
+                });
+            })
+            .detach();
+            cx.stop_propagation();
+            w.prevent_default();
+            cx.notify();
+            return;
+        }
+        if self.explorer_key(&key, w, cx) {
+            cx.stop_propagation();
+            w.prevent_default();
+            cx.notify();
+            return;
+        }
+        let editing = self.tab().editing || self.tab().is_text();
         let action = match key.as_str() {
             "ctrl-n" => "New",
             "ctrl-o" => "Open",
             "ctrl-s" => "Save",
             "ctrl-shift-s" => "Save As",
             "ctrl-p" => "Quick open",
-            "ctrl-shift-p" => "Commands",
+            "ctrl-shift-p" | "f1" => "Commands",
+            "ctrl-shift-e" => "Focus explorer",
+            "ctrl-tab" | "ctrl-pagedown" => "Next tab",
+            "ctrl-shift-tab" | "ctrl-pageup" => "Previous tab",
+            "ctrl-shift-t" => "Reopen closed tab",
+            "ctrl-alt-o" => "Open folder",
+            "ctrl-shift-f" => "Search in files",
+            "ctrl-shift-i" => "Format",
+            "ctrl-1" => "Edit",
             "ctrl-b" => "Sidebar",
             "ctrl-i" => "Inspect",
             "ctrl-shift-v" => "Visualize",
@@ -365,7 +519,7 @@ impl Axon {
             "ctrl-space" => "Complete",
             "f12" => "Definition",
             "shift-f1" => "Documentation",
-            "ctrl-shift-f" => "Format",
+
             "escape" => "Command mode",
             "ctrl-z" if !editing => "Undo",
             "ctrl-shift-z" if !editing => "Redo",
@@ -431,9 +585,9 @@ impl Axon {
         let e = cx.new(|cx| {
             EditorState::new(w, cx)
                 .language(if code { "python" } else { "plain" })
-                .line_number(code)
+                .line_number(code || t.is_text())
                 .folding(code)
-                .soft_wrap(self.settings.wrap || !code)
+                .soft_wrap(self.settings.wrap || (!code && !t.is_text()))
                 .default_value(text)
         });
         // Never evict an editor which has held a user's cursor, selection or undo history.
@@ -563,6 +717,48 @@ impl Axon {
             .map(|c| c.key.clone())
             .unwrap_or_default();
         self.message.clear();
+        self.project.menu = None;
+        if self.tab().is_text()
+            && matches!(
+                cmd,
+                "Insert above"
+                    | "Insert below"
+                    | "Add Markdown"
+                    | "Duplicate"
+                    | "Delete"
+                    | "Move up"
+                    | "Move down"
+                    | "Paste cells"
+                    | "Copy cells"
+                    | "Split"
+                    | "Merge"
+                    | "Code"
+                    | "Markdown"
+                    | "Raw"
+                    | "Fold input"
+                    | "Fold output"
+                    | "Fold section"
+                    | "Clear outputs"
+                    | "Clear all outputs"
+                    | "Advance"
+                    | "Run insert"
+                    | "Run"
+                    | "Run selected"
+                    | "Run all"
+                    | "Run above"
+                    | "Run below"
+                    | "Restart and run all"
+                    | "Run dependents"
+                    | "Inspect run"
+                    | "Visualize"
+                    | "Export Python"
+                    | "Export stripped copy"
+            )
+        {
+            self.message = "This command needs a notebook tab".into();
+            cx.notify();
+            return;
+        }
         if cmd == "Merge"
             && self
                 .tab()
@@ -599,7 +795,62 @@ impl Axon {
                 self.focus.focus(w, cx);
                 self.add(Book::default(), None, None)
             }
-            "Open" | "Quick open" | "Recent" | "Recover" => {
+            "Workspace actions" => self.prompt(
+                cmd,
+                [
+                    "Open folder",
+                    "Add folder to workspace",
+                    "Recent folders",
+                    "Open path",
+                    "New notebook",
+                    "New file",
+                    "New folder",
+                    "Open in terminal",
+                    "Reveal active file",
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+                "",
+                w,
+                cx,
+            ),
+            "Open"
+            | "Open folder"
+            | "Add folder to workspace"
+            | "Remove folder from workspace"
+            | "Recent folders"
+            | "Open path"
+            | "Folder path"
+            | "Quick open"
+            | "Search in files"
+            | "New notebook"
+            | "New file"
+            | "New folder"
+            | "Rename"
+            | "Move to Trash"
+            | "Copy path"
+            | "Copy relative path"
+            | "Cut"
+            | "Copy"
+            | "Paste"
+            | "Duplicate item"
+            | "Show in file manager"
+            | "Open in terminal"
+            | "Focus explorer"
+            | "Reveal active file"
+            | "Collapse folders"
+            | "Refresh explorer"
+            | "Next tab"
+            | "Previous tab"
+            | "Reopen closed tab"
+            | "Close all tabs"
+            | "Save all" => {
+                if let Err(e) = self.project_command(cmd, w, cx) {
+                    self.message = format!("{e:#}")
+                }
+            }
+            "Recent" | "Recover" => {
                 let files = match cmd {
                     "Recent" => self.session.recent.clone(),
                     "Recover" => scan(&home())
@@ -611,7 +862,7 @@ impl Axon {
                                 .starts_with("recovery-")
                         })
                         .collect(),
-                    _ => self.files.clone(),
+                    _ => vec![],
                 };
                 self.prompt(
                     cmd,
@@ -631,6 +882,9 @@ impl Axon {
             "Save" if self.tab().path.is_some() => {
                 self.write(self.active, self.tab().path.clone(), false, false, cx)
             }
+            "Save As" if self.tab().is_text() => {
+                self.prompt(cmd, vec![], &self.tab().title(), w, cx)
+            }
             "Save" | "Save As" | "Export Python" | "Export stripped copy" => self.prompt(
                 if cmd == "Save" { "Save As" } else { cmd },
                 vec![],
@@ -642,23 +896,9 @@ impl Axon {
                 w,
                 cx,
             ),
-            "Settings" => self.prompt(
-                cmd,
-                [
-                    "Color theme",
-                    "Syntax colors",
-                    "Font family",
-                    "Font size",
-                    "Cell corners",
-                    "Terminal shell",
-                ]
-                .into_iter()
-                .map(String::from)
-                .collect(),
-                "",
-                w,
-                cx,
-            ),
+            "Settings" | "Keyboard shortcuts" => {
+                self.show_settings(cmd == "Keyboard shortcuts", w, cx)
+            }
             "Syntax colors" => self.prompt(
                 cmd,
                 theme::tokens(theme::palette())
@@ -707,6 +947,9 @@ impl Axon {
             "Close tab" | "Discard tab" => {
                 if !self.tab().saving {
                     let t = self.tabs.remove(self.active);
+                    if let Some(path) = t.path.clone() {
+                        self.project.closed.push(path);
+                    }
                     if cmd == "Discard tab" {
                         let _ = fs::remove_file(recovery(t.id));
                     }
@@ -757,7 +1000,14 @@ impl Axon {
                 self.message =
                     ["Execution order", "Name", "Type", "Memory, largest first"][l.sort].into();
             }
-            "Files" | "Outline" | "History" | "Variables" => {
+            "Files" => {
+                self.side = 1;
+                self.zen = false;
+                self.current().editing = false;
+                self.project.focus.focus(w, cx);
+                self.refresh_project(false, cx);
+            }
+            "Outline" | "History" | "Variables" => {
                 self.side = match cmd {
                     "Files" => 1,
                     "Outline" => 2,

@@ -8,6 +8,9 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [x] Add tabs, explorer, outline, status, resizable side panels, commands, settings and Zen.
 - [x] Add rounded notebook cells, inset panels, three theme presets, per-token color overrides and embedded JetBrains Mono with a font picker.
 - [x] Integrate Alacritty PTYs, tabs, resizable splits, scrollback search, selection, copy, paste, shell choice and terminal focus handling.
+- [x] Add a multi-root explorer, native file and folder choosers, project and tab shortcuts, recursive expansion, safe file operations, workspace search and text editing.
+- [x] Add a rounded, categorized settings popup with live previews, search, per-page defaults and Apply and Cancel.
+- [ ] Add a keybinding editor, Git ignore support, incremental indexing, cross-filesystem moves and desktop-specific picker and Trash testing.
 - [ ] Add full keyboard accessibility, panel docking, shell integration for command navigation, URL detection and richer terminal input method support.
 
 ## 2–4 · Editor and notebooks

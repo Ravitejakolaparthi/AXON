@@ -265,7 +265,17 @@ impl Dock {
 }
 
 impl Axon {
+    pub fn shell_here(&mut self, dir: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
+        self.start_in(false, dir, cx);
+        if self.dock.visible {
+            self.terminal_focus.focus(w, cx);
+            self.current().editing = false;
+        }
+    }
     fn new_shell(&mut self, split: bool, cx: &mut Context<Self>) {
+        self.start_in(split, self.dir.clone(), cx)
+    }
+    fn start_in(&mut self, split: bool, dir: PathBuf, cx: &mut Context<Self>) {
         self.dock.next += 1;
         let id = self.dock.next;
         let group = if split && self.dock.current().is_some() {
@@ -273,7 +283,7 @@ impl Axon {
         } else {
             id
         };
-        match Session::start(id, group, &self.settings, &self.dir) {
+        match Session::start(id, group, &self.settings, &dir) {
             Err(e) => self.message = format!("Cannot open shell • {e}"),
             Ok((s, rx)) => {
                 self.dock.sessions.push(s);
@@ -453,7 +463,10 @@ impl Axon {
             "ctrl-shift-c" => "Copy terminal",
             "ctrl-shift-v" | "shift-insert" => "Paste terminal",
             "ctrl-shift-f" => "Find in terminal",
-            "ctrl-shift-p" => "Commands",
+            "ctrl-shift-p" | "f1" => "Commands",
+            "ctrl-shift-e" => "Focus explorer",
+            "ctrl-," => "Settings",
+            "ctrl-1" => "Edit",
             "ctrl-shift-5" | "ctrl-shift-%" => "Split terminal",
             "ctrl-shift-w" => "Kill terminal",
             "ctrl-shift-k" => "Clear terminal",
@@ -605,9 +618,9 @@ pub fn smoke(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
         .unwrap();
         cx.background_executor().timer(delay(3000)).await;
         cx.update(|w, cx| {
-            assert_eq!(view.read(cx).dialog.as_ref().unwrap().kind, "Settings");
+            assert!(view.read(cx).prefs.is_some());
             w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
-            assert!(view.read(cx).dialog.is_none());
+            assert!(view.read(cx).prefs.is_none());
             eprintln!("AXON TERMINAL PASS");
             cx.quit()
         })

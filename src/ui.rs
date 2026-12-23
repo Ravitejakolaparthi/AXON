@@ -303,7 +303,9 @@ impl Axon {
         row_item.into_any_element()
     }
     fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
-        let p = palette();
+        if self.side == 1 {
+            return self.explorer(cx);
+        }
         let t = self.tab();
         let section = [
             "",
@@ -328,66 +330,6 @@ impl Axon {
             .child(section)
             .child(div().flex_1());
         match self.side {
-            1 => {
-                head = head
-                    .child(button("New", "file-plus", "", palette().sub, cx))
-                    .child(button("Recent", "clock", "", palette().sub, cx));
-                let parent = self.dir.parent().unwrap_or(&self.dir).to_owned();
-                area = area.child(
-                    hit("parent")
-                        .gap_2()
-                        .h(px(31.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(icon("folder-up", p.gold))
-                        .child(
-                            self.dir
-                                .file_name()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .into_owned(),
-                        )
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.open(parent.clone(), cx);
-                            cx.notify()
-                        })),
-                );
-                for (i, p) in self.files.iter().enumerate() {
-                    let p = p.clone();
-                    let folder = p.extension().is_none_or(|e| e != "ipynb");
-                    area = area.child(
-                        hit(format!("path-{i}"))
-                            .pl_4()
-                            .gap_2()
-                            .h(px(31.))
-                            .flex_none()
-                            .when(t.path.as_ref() == Some(&p), |d| {
-                                d.bg(rgb(palette().selected))
-                                    .text_color(rgb(palette().accent))
-                            })
-                            .overflow_hidden()
-                            .child(icon(
-                                if folder { "folder" } else { "notebook" },
-                                if folder {
-                                    palette().gold
-                                } else {
-                                    palette().blue
-                                },
-                            ))
-                            .child(
-                                div().truncate().child(
-                                    p.file_name()
-                                        .unwrap_or_default()
-                                        .to_string_lossy()
-                                        .into_owned(),
-                                ),
-                            )
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.open(p.clone(), cx);
-                                cx.notify()
-                            })),
-                    )
-                }
-            }
             2 => {
                 for (i, c) in t.book.cells.iter().enumerate() {
                     if let Some((depth, name)) = c.heading() {
@@ -718,11 +660,60 @@ impl Axon {
 }
 impl Render for Axon {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.suggestions.is_empty() && self.dialog.is_none() {
+        // An asynchronous file open can replace an editor that still holds focus.
+        if self.rendered_tab != self.tab().id {
+            self.rendered_tab = self.tab().id;
+            if self.dialog.is_none()
+                && self.prefs.is_none()
+                && !self.terminal_focus.is_focused(w)
+                && !self.project.focus.is_focused(w)
+            {
+                self.focus.focus(w, cx);
+                self.current().editing = false;
+            }
+        }
+        if self
+            .project
+            .pending
+            .as_ref()
+            .is_some_and(|hit| self.tab().path.as_ref() == Some(&hit.path))
+            && self.dialog.is_none()
+            && self.prefs.is_none()
+        {
+            let hit = self.project.pending.take().unwrap();
+            if hit.len > 0 {
+                self.current().jump(hit.cell);
+                self.action("Edit", w, cx);
+                if let Some(editor) = self.editor(w, cx) {
+                    editor.update(cx, |e, cx| {
+                        let value = e.value();
+                        if value.get(hit.start..hit.start + hit.len).is_some() {
+                            e.set_selected_range(hit.start..hit.start + hit.len, cx)
+                        }
+                    })
+                }
+            }
+        }
+        let text_editor = if self.tab().is_text() {
+            self.ensure_editor(0, w, cx)
+        } else {
+            None
+        };
+        // File tabs have no notebook command mode. Return keyboard input to the
+        // editor after opening a file or dismissing a modal, respecting other panes.
+        if let Some(editor) = &text_editor
+            && self.dialog.is_none()
+            && self.prefs.is_none()
+            && self.project.menu.is_none()
+            && self.focus.is_focused(w)
+        {
+            editor.update(cx, |e, cx| e.focus(w, cx));
+        }
+        if !self.suggestions.is_empty() && self.dialog.is_none() && self.prefs.is_none() {
             let opts = std::mem::take(&mut self.suggestions);
             self.prompt("Complete", opts, "", w, cx)
         }
-        if self.tab().prompt.is_some() && self.dialog.is_none() {
+        if self.tab().prompt.is_some() && self.dialog.is_none() && self.prefs.is_none() {
             self.prompt(
                 if self.tab().password {
                     "Password"
@@ -773,7 +764,14 @@ impl Render for Axon {
                     .when(j == self.active, |d| {
                         d.bg(rgb(p.selected)).text_color(rgb(p.text))
                     })
-                    .child(icon("notebook", palette().blue))
+                    .child({
+                        let (name, color) = tab
+                            .path
+                            .as_deref()
+                            .map(project::tree::file_icon)
+                            .unwrap_or(("notebook", p.blue));
+                        icon(name, color)
+                    })
                     .child(format!(
                         "{}{}",
                         tab.title(),
@@ -791,6 +789,7 @@ impl Render for Axon {
                     )
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.active = j;
+                        s.reveal_tab(cx);
                         s.focus.focus(w, cx);
                         s.current().editing = false;
                         cx.notify()
@@ -874,7 +873,8 @@ impl Render for Axon {
             .flex_none()
             .child(tabs)
             .child(button("New", "plus", "", p.sub, cx))
-            .child(button("Open", "folder-open", "", p.sub, cx))
+            .child(button("Open", "file", "", p.sub, cx))
+            .child(button("Open folder", "folder-open", "", p.sub, cx))
             .child(button("Save", "save", "", p.sub, cx));
         let tools = row()
             .px_3()
@@ -946,6 +946,7 @@ impl Render for Axon {
             .gap_2();
         for (cmd, name, active) in [
             ("Files", "files", 1),
+            ("Search in files", "search", 9),
             ("Outline", "list-tree", 2),
             ("Variables", "boxes", 3),
             ("History", "clock", 4),
@@ -993,7 +994,36 @@ impl Render for Axon {
             .bg(rgb(p.side))
             .rounded(px(13.));
         if !self.zen {
-            center = center.child(filebar).child(tools)
+            center = center.child(filebar);
+            if t.is_text() {
+                let path = t.path.as_ref().unwrap();
+                center = center.child(
+                    row()
+                        .px_3()
+                        .h(px(32.))
+                        .border_b_1()
+                        .border_color(rgb(p.border))
+                        .flex_none()
+                        .child(button("Reveal active file", "locate", "", p.sub, cx))
+                        .child(
+                            label(
+                                path.strip_prefix(&self.dir)
+                                    .unwrap_or(path)
+                                    .display()
+                                    .to_string(),
+                                p.sub,
+                            )
+                            .flex_1()
+                            .truncate(),
+                        )
+                        .when(t.book.cells[0].kind() == "code", |r| {
+                            r.child(button("Format", "braces", "Format", p.blue, cx))
+                        })
+                        .child(button("Find", "search", "", p.sub, cx)),
+                );
+            } else {
+                center = center.child(tools)
+            }
         }
         if t.path.is_none()
             && t.book.cells.len() == 1
@@ -1020,7 +1050,17 @@ impl Render for Axon {
                     ),
             );
         }
-        if t.visible.is_empty() {
+        if let Some(editor) = text_editor {
+            center = center.child(
+                div().flex_1().min_h_0().bg(rgb(p.paper)).pt_2().child(
+                    Editor::new(&editor)
+                        .appearance(false)
+                        .bordered(false)
+                        .text_size(px(self.settings.font_size))
+                        .h(relative(1.)),
+                ),
+            );
+        } else if t.visible.is_empty() {
             center = center.child(button(
                 "Insert below",
                 "plus",
@@ -1096,41 +1136,56 @@ impl Render for Axon {
             .bg(rgb(p.bg))
             .text_size(px(11.))
             .text_color(rgb(palette().sub))
-            .child(label(
-                format!("●  {}", t.state),
-                match t.state.as_str() {
-                    "Busy" | "Starting" | "Recording" | "Inspecting" => palette().gold,
-                    "Idle" => palette().green,
-                    _ => palette().sub,
-                },
-            ))
-            .child(
-                button(
-                    "Python environment",
-                    "braces",
-                    &python_label,
-                    palette().sub,
-                    cx,
+            .when(!t.is_text(), |r| {
+                r.child(label(
+                    format!("●  {}", t.state),
+                    match t.state.as_str() {
+                        "Busy" | "Starting" | "Recording" | "Inspecting" => palette().gold,
+                        "Idle" => palette().green,
+                        _ => palette().sub,
+                    },
+                ))
+                .child(
+                    button(
+                        "Python environment",
+                        "braces",
+                        &python_label,
+                        palette().sub,
+                        cx,
+                    )
+                    .max_w(px(330.))
+                    .overflow_hidden(),
                 )
-                .max_w(px(330.))
-                .overflow_hidden(),
-            )
-            .child(self.rss.clone())
+                .child(self.rss.clone())
+            })
+            .when(t.is_text(), |r| {
+                r.child(icon("file-text", p.sub))
+                    .child(if t.book.cells[0].kind() == "code" {
+                        "Python"
+                    } else {
+                        "Plain Text"
+                    })
+                    .child("UTF-8")
+            })
             .child(
                 label(self.message.clone(), palette().gold)
                     .flex_1()
                     .truncate(),
             )
             .child(cursor)
-            .child(format!(
-                "Cell {} / {}",
-                (current + 1).min(t.book.cells.len()),
-                t.book.cells.len()
-            ))
+            .when(!t.is_text(), |r| {
+                r.child(format!(
+                    "Cell {} / {}",
+                    (current + 1).min(t.book.cells.len()),
+                    t.book.cells.len()
+                ))
+            })
             .child(label(
                 if self.dock.visible && self.terminal_focus.is_focused(w) {
                     "Terminal"
-                } else if t.editing {
+                } else if self.project.focus.is_focused(w) {
+                    "Explorer"
+                } else if t.editing || t.is_text() {
                     "Edit"
                 } else {
                     "Command"
@@ -1145,6 +1200,14 @@ impl Render for Axon {
             .bg(rgb(palette().bg))
             .text_color(rgb(palette().text))
             .text_size(px(13.))
+            .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
+                if s.dialog.is_some() || s.prefs.is_some() {
+                    return;
+                }
+                for path in &paths.0 {
+                    s.open(path.clone(), cx)
+                }
+            }))
             .capture_key_down(cx.listener(Self::key))
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
                 if s.dock.resize_panes(e) {
@@ -1188,12 +1251,28 @@ impl Render for Axon {
                 cx,
             )))
         }
+        if self.prefs.is_some() {
+            root = root.child(self.preferences(w, cx))
+        }
+        if let Some(pos) = self.project.menu {
+            root = root.child(self.file_menu(pos, w, cx))
+        }
         if let Some(d) = &self.dialog {
             let hint = match d.kind.as_str() {
                 "Close window" if self.dock.has_shells() => {
                     "Closing AXON ends the active shell sessions"
                 }
                 "Settings" => "Appearance and terminal",
+                "Quick open" | "Search results" if self.project.searching => "Searching workspace…",
+                "Quick open" | "Search results" if self.project.limited => {
+                    "Results limited · Narrow your search"
+                }
+                "Quick open" | "Search results" if d.options.is_empty() => {
+                    "No matches in workspace"
+                }
+                "Open path" => "Open file or folder by path",
+                "Folder path" => "Enter a folder path",
+                "Open" => "Open file",
                 "Terminal shell" => "Default shell for new terminals · Choose or type a path",
                 "Syntax colors" => "Syntax colors · Type to filter tokens",
                 k if k.starts_with("Color · ") => k,
@@ -1202,7 +1281,7 @@ impl Render for Axon {
                 "Cell corners" => "Cell corner radius in pixels",
                 "Input" | "Password" => t.prompt.as_deref().unwrap_or("Input"),
                 "Python environment" => "Select Python or type an absolute executable path",
-                "Open" => "Open notebook or directory • type a path",
+
                 "Visualize" => "Record",
                 other => other,
             };
@@ -1229,6 +1308,9 @@ impl Render for Axon {
                                 },
                             )),
                     )
+                    .when_some(self.project.active_prompt.as_ref(), |r, path| {
+                        r.child(label(path.display().to_string(), p.sub).truncate())
+                    })
                     .child(Input::new(&d.field))
                     .when(d.kind.starts_with("Color · "), |r| {
                         r.child(label(
@@ -1251,36 +1333,7 @@ impl Render for Axon {
                     .gap_2()
                     .overflow_hidden()
                     .when(d.index == j, |b| b.bg(rgb(p.selected)));
-                if d.kind == "Settings" {
-                    let (name, setting) = match value.as_str() {
-                        "Syntax colors" => (
-                            "pipette",
-                            match self.settings.syntax.len() {
-                                0 => "Theme defaults".into(),
-                                1 => "1 override".into(),
-                                n => format!("{n} overrides"),
-                            },
-                        ),
-                        "Font family" => ("type", self.settings.font_family.clone()),
-                        "Font size" => ("a-large-small", format!("{} px", self.settings.font_size)),
-                        "Cell corners" => ("square", format!("{} px", self.settings.cell_radius)),
-                        "Terminal shell" => (
-                            "square-terminal",
-                            if self.settings.shell.is_empty() {
-                                "Default".into()
-                            } else {
-                                self.settings.shell.clone()
-                            },
-                        ),
-                        _ => ("palette", self.settings.theme.clone()),
-                    };
-                    item = item
-                        .child(icon(name, p.accent))
-                        .child(value.clone())
-                        .child(div().flex_1())
-                        .child(label(setting, p.sub).max_w(px(265.)).truncate())
-                        .child(icon("chevron-right", p.sub));
-                } else if d.kind == "Syntax colors" {
+                if d.kind == "Syntax colors" {
                     let color = theme::token_color(&self.settings, &value);
                     item = item
                         .child(div().size(px(14.)).rounded(px(4.)).bg(rgb(color)))

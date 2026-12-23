@@ -7,3 +7,7 @@ output, or retain live tensors in recordings. Use an isolated Python environment
 Check scripts/test.sh and cargo build --release before a release. Test real kernels and compare
 instrumented gradients against plain PyTorch. Record measured results and gaps in PROGRESS.md
 and adjust ROADMAP.md. Keep changes local unless explicitly asked to publish.
+Keep Explorer file operations in src/project and the settings popup in src/preferences.rs.
+Use scripts/smoke-project.sh for isolated file and settings checks and scripts/smoke-chooser.sh
+for native picker requests on a private test bus. Keep user-edited examples out of packages
+by setting AXON_EXAMPLES_DIR to a clean copy of the tracked examples when staging releases.

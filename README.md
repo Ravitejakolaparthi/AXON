@@ -42,6 +42,26 @@ The tested interpreter is CPython 3.13. The bridge uses jupyter_client and the s
 
 Other examples cover [manual BatchNorm](examples/batchnorm.ipynb), [bigram counts and plots](examples/bigram.ipynb), [convolutions](examples/cnn.ipynb), and [attention](examples/transformer.ipynb).
 
+## Projects and files
+
+Click **Open Folder** in Explorer or press **Ctrl+K** followed by **Ctrl+O**. The Linux file chooser needs a working XDG desktop portal. You can also drop a local directory onto AXON, pass a directory on the command line, or open **Folder path** from the command palette. **Open path** accepts a filename. Relative paths start at the first workspace folder.
+
+Opening a folder switches Explorer and keeps existing tabs open. Use **Add folder to workspace** to work across several independent roots. Right-click a root to remove it from a multi-folder workspace. Closing AXON remembers open files, roots and expanded directories. The clock above the tree opens recent folders.
+
+| Action | Linux shortcut |
+| --- | --- |
+| Open a folder | Ctrl+K then Ctrl+O, or Ctrl+Alt+O |
+| Toggle Explorer focus, return to editor | Ctrl+Shift+E, Ctrl+1 |
+| Search file paths, search file contents | Ctrl+P, Ctrl+Shift+F |
+| Command palette, keyboard shortcuts | F1 or Ctrl+Shift+P, Ctrl+K then Ctrl+S |
+| Next tab, previous tab, reopen closed file | Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Shift+T |
+| Save all named files, close all saved tabs | Ctrl+K then S, Ctrl+K then Ctrl+W |
+| Reveal in Explorer, copy active path, toggle Zen | Ctrl+K then R, Ctrl+K then P, Ctrl+K then Z |
+
+With Explorer focused, use arrows to navigate, **Enter** to open, **F2** to rename and **Delete** to request Trash. **Ctrl+N** creates a file, **Ctrl+Shift+N** creates a folder, **Ctrl+D** duplicates, and **Ctrl+X/C/V** cuts, copies and pastes within AXON. Drag an item to move it or right-click for actions such as **Open in terminal**. Moves require a shared filesystem. AXON protects existing destinations and uses `gio trash` after confirmation. If the filesystem lacks Trash support the file stays in place. Recursive copies stop when encountering symlinks.
+
+Open Python modules and UTF-8 text files up to 8 MiB beside notebooks. The workspace search checks saved text and notebook sources, skipping links and common dependency and build directories. It returns the first match on each matching line. Searches stop at 25,000 files, about 96 MiB of input or 500 results and skip files over 4 MiB. Hidden entries are configurable under **Settings → Workspace**.
+
 ## Editor
 
 | Action | Shortcut |
@@ -51,7 +71,7 @@ Other examples cover [manual BatchNorm](examples/batchnorm.ipynb), [bigram count
 | Execute, advance, insert below and advance | Ctrl+Enter, Shift+Enter, Alt+Enter |
 | Inspect, visualize | Ctrl+I, Ctrl+Shift+V |
 | Find a matching cell, replace all across cells | Ctrl+F, Ctrl+H |
-| Complete, documentation, definition, format | Ctrl+Space, Shift+F1, F12, Ctrl+Shift+F |
+| Complete, documentation, definition, format | Ctrl+Space, Shift+F1, F12, Ctrl+Shift+I |
 | Toggle cell comments, undo, redo | Ctrl+/, Ctrl+Z, Ctrl+Shift+Z |
 | Edit, command mode | Enter, Escape |
 | Move or extend cell selection in command mode | J / K, Shift+J / Shift+K |
@@ -62,9 +82,9 @@ Drag a cell's empty header area to reorder. Double-click Markdown to edit, then 
 
 ### Appearance
 
-Press **Ctrl+,** or use the gear on the left rail. Choose **Color theme** for Tokyo Night, One Dark Pro or Nord. Tokyo Night is the default. Each preset sets the notebook chrome, editor syntax, terminal palette and selection colors. Choose **Syntax colors** to override individual tokens such as keywords or comments with a six-digit hex value. Clear a token's value to return to the current preset. Overrides persist across theme changes.
+Press **Ctrl+,** or use the gear on the left rail. The Settings popup has six sections. Use **Ctrl+F** to search, **↑/↓** to switch sections, **Apply** or **Ctrl+S** to save and stay open, **OK** to save and close, or **Escape** to discard changes since the last save. Under **Appearance** choose a theme tile for Tokyo Night, One Dark Pro or Nord. Tokyo Night is the default. Each preset sets the notebook chrome, editor syntax, terminal palette and selection colors. Choose **Syntax colors** to override individual tokens such as keywords or comments with a six-digit hex value. Clear a token's value to return to the current preset. Overrides persist across theme changes.
 
-**Font family** searches installed fonts and includes a preview. The editor and terminal share the selected family and size. JetBrains Mono ships in regular, italic, bold and bold italic. Use a monospace family to keep the terminal grid aligned. **Cell corners** accepts 0–24 pixels. These settings apply immediately and persist locally.
+**Font family** searches installed fonts and includes a preview. The editor and terminal share the selected family and size. JetBrains Mono ships in regular, italic, bold and bold italic. Use a monospace family to keep the terminal grid aligned. **Cell corners** accepts 0–24 pixels. Appearance changes preview live. The Keymap page lists default shortcuts. To add custom bindings, edit the TOML file below.
 
 ### Integrated terminal
 

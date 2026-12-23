@@ -25,6 +25,7 @@ imagesize = "0.15"
 roxmltree = "0.21"
 resvg = { version = "0.49", default-features = false }
 alacritty_terminal = "0.26.0"
+rustix = { version = "1", features = ["fs"] }
 
 [profile.dev]
 debug = 0

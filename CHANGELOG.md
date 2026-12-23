@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0 · third local build
+
+- Added multi-folder projects, a keyboard-driven file tree, native choosers and editing for Python and other text files.
+- Added Quick Open, content search, folder actions and workspace shortcuts. Ctrl+Shift+F now searches files and Ctrl+Shift+I formats code.
+- Replaced the settings list with a rounded popup with six sections, preview, Apply, Cancel and page defaults.
+
 ## 0.1.0 · second local build
 
 - Redesigned the editor with rounded cells, separate workspace panels, compact controls and a searchable settings dialog.

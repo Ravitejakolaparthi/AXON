@@ -4,6 +4,8 @@ use std::sync::Arc;
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(default)]
 pub struct Settings {
+    pub hidden: bool,
+    pub show_minimap: bool,
     pub theme: String,
     pub font_family: String,
     pub cell_radius: f32,
@@ -30,6 +32,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            hidden: false,
+            show_minimap: true,
             theme: theme::THEMES[0].into(),
             font_family: theme::FONT.into(),
             cell_radius: 12.,
@@ -44,7 +48,7 @@ impl Default for Settings {
             trace_ops: 384,
             trace_mb: 256,
             minimap: 64.,
-            left: 214.,
+            left: 244.,
             right: 356.,
             primary: 0x8B9CFF,
             python: String::new(),
@@ -99,6 +103,9 @@ pub struct Folds {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Session {
+    pub roots: Vec<PathBuf>,
+    pub folders: Vec<PathBuf>,
+    pub expanded: HashSet<PathBuf>,
     pub recent: Vec<PathBuf>,
     pub open: Vec<PathBuf>,
     pub folds: HashMap<PathBuf, Folds>,
@@ -229,6 +236,11 @@ impl Tab {
             prompt: None,
             generation: 0,
         }
+    }
+    pub fn is_text(&self) -> bool {
+        self.path
+            .as_ref()
+            .is_some_and(|p| !project::files::notebook(p))
     }
     pub fn title(&self) -> String {
         self.path
