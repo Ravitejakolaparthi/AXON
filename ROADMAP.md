@@ -16,6 +16,9 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 ## 2–4 · Editor and notebooks
 
 - [x] Implement v4 document round trips, atomic saves, conflict checks, recovery, cell operations, folding, session files and a variable-height list.
+- [x] Add project interpreter management, uv and venv creation, package checks, installation and removal, terminal inheritance and saved project selections.
+- [x] Add high-resolution Matplotlib and Seaborn, Ember and editor palettes, native zoom, pan, cursor coordinates, gallery and PNG export.
+- [ ] Add point snapping, vector and widget viewers, environment lockfile controls, explicit cancellation and dependency conflict previews.
 - [x] Integrate Python environment selection, queues, standard Jupyter outputs, stream handling, stdin, plots, kernel lifecycle and crash recovery.
 - [x] Add native Markdown, equations, a minimap, Tree-sitter, Ruff and notebook-wide Jedi requests.
 - [ ] Exercise concurrent saves and simulated power loss. Add recovery diffing and file reload.

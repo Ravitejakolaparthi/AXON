@@ -93,6 +93,7 @@ impl Session {
         group: usize,
         cfg: &Settings,
         dir: &Path,
+        interpreter: Option<&String>,
     ) -> anyhow::Result<(Self, async_channel::Receiver<()>)> {
         let (redraw, rx) = async_channel::bounded(1);
         let size = WindowSize {
@@ -114,7 +115,7 @@ impl Session {
         } else {
             cfg.shell.clone()
         };
-        let opts = tty::Options {
+        let mut opts = tty::Options {
             shell: Some(tty::Shell::new(shell.clone(), vec![])),
             working_directory: Some(dir.to_owned()),
             env: HashMap::from([
@@ -126,6 +127,21 @@ impl Session {
             #[cfg(windows)]
             escape_args: true,
         };
+        if let Some(bin) = interpreter.and_then(|exe| Path::new(exe).parent())
+            && let Some(prefix) = bin.parent()
+            && prefix.join("pyvenv.cfg").is_file()
+        {
+            opts.env
+                .insert("VIRTUAL_ENV".into(), prefix.display().to_string());
+            opts.env.insert(
+                "PATH".into(),
+                format!(
+                    "{}:{}",
+                    bin.display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            );
+        }
         let pty = tty::new(&opts, size, 0)?;
         let term = Arc::new(FairMutex::new(Term::new(
             Config {
@@ -283,7 +299,15 @@ impl Axon {
         } else {
             id
         };
-        match Session::start(id, group, &self.settings, &dir) {
+        match Session::start(
+            id,
+            group,
+            &self.settings,
+            &dir,
+            self.session
+                .interpreters
+                .get(&self.project_root(Some(&dir))),
+        ) {
             Err(e) => self.message = format!("Cannot open shell • {e}"),
             Ok((s, rx)) => {
                 self.dock.sessions.push(s);
@@ -633,13 +657,43 @@ pub fn smoke(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
 mod tests {
     use super::{Duration, Msg, Session, Settings, TermMode, WindowSize};
     #[test]
+    fn project_terminal_inherits_the_selected_virtual_environment() {
+        let root = tempfile::tempdir().unwrap();
+        let env = root.path().join(".venv");
+        std::fs::create_dir_all(env.join("bin")).unwrap();
+        std::fs::write(env.join("pyvenv.cfg"), "").unwrap();
+        std::os::unix::fs::symlink("/bin/true", env.join("bin/python")).unwrap();
+        let exe = env.join("bin/python").display().to_string();
+        let cfg = Settings {
+            shell: "/bin/sh".into(),
+            ..Default::default()
+        };
+        let (session, _rx) = Session::start(1, 1, &cfg, root.path(), Some(&exe)).unwrap();
+        session.input(b"echo $VIRTUAL_ENV; command -v python; exit\r".to_vec());
+        for _ in 0..100 {
+            if session.screen().contains(&exe) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let screen = session.screen();
+        assert!(
+            screen.contains(&exe)
+                && screen
+                    .lines()
+                    .any(|line| line.trim() == env.to_string_lossy()),
+            "{screen}"
+        );
+    }
+
+    #[test]
     fn real_pty_scrollback_search_resize_and_exit() {
         let tmp = tempfile::tempdir().unwrap();
         let cfg = Settings {
             shell: "/bin/sh".into(),
             ..Default::default()
         };
-        let (session, _rx) = Session::start(1, 1, &cfg, tmp.path()).unwrap();
+        let (session, _rx) = Session::start(1, 1, &cfg, tmp.path(), None).unwrap();
         let wait = |predicate: &dyn Fn() -> bool| {
             for _ in 0..250 {
                 if predicate() {

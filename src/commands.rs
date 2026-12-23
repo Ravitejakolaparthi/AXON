@@ -36,6 +36,9 @@ pub const COMMANDS: &[&str] = &[
     "Export stripped copy",
     "Close tab",
     "Python environment",
+    "Plot style",
+    "Plots",
+    "Open plotting example",
     "Run",
     "Run selected",
     "Run all",
@@ -240,8 +243,8 @@ impl Axon {
             .unwrap_or(raw);
         let kind = d.kind.as_str();
         match kind {
-            "Workspace actions" | "Terminal actions" | "Commands" | "Settings" | "Close window"
-            | "Close tab"
+            "Plot actions" | "Workspace actions" | "Terminal actions" | "Commands" | "Settings"
+            | "Close window" | "Close tab"
                 if COMMANDS.contains(&value.as_str()) || d.options.contains(&value) =>
             {
                 if value == "Commands" {
@@ -249,6 +252,7 @@ impl Axon {
                 }
                 self.action(&value, w, cx)
             }
+            "Export figure" if !value.is_empty() => self.save_plot(&value, cx),
             "Quick open" | "Search results" => self.select_result(&value, cx),
             "Search in files" if !value.is_empty() => self.search_project(Some(value), w, cx),
             "New file" | "New folder" | "New notebook" | "Rename" | "Move to Trash?" => {
@@ -279,13 +283,13 @@ impl Axon {
                     cx,
                 )
             }
-            "Python environment" if !value.is_empty() => {
-                let t = self.current();
-                t.tx = None;
-                t.generation += 1;
-                t.event(json!({"event":"reset"}));
-                t.python = value;
-                self.message = "Environment selected • Run to start".into()
+            "Interpreter path" | "New uv environment" | "New Python venv" | "Install packages"
+            | "Remove package" | "Switch Python?" => self.env_submit(kind, &value, cx),
+            "Plot style" if d.options.contains(&value) => {
+                self.settings.plot_style = value;
+                if self.prefs.is_none() {
+                    self.save_settings();
+                }
             }
             "Input" | "Password" => {
                 self.current().prompt = None;
@@ -409,6 +413,23 @@ impl Axon {
             }
             cx.stop_propagation();
             cx.notify();
+            return;
+        }
+        if self.viewer.is_some() {
+            if !matches!(k, "s" | "c") || m.control {
+                self.plot_action(k, w, cx)
+            }
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
+        if self.envs.open {
+            if k == "escape" {
+                self.envs.open = false;
+                self.focus.focus(w, cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
             return;
         }
         if self.prefs.is_some() {
@@ -964,36 +985,28 @@ impl Axon {
                 self.persist();
                 cx.quit()
             }
-            "Python environment" => {
-                let opts = self.envs.clone();
-                self.prompt(cmd, opts, "", w, cx);
-                let dir = self.dir.clone();
-                cx.spawn(async move |weak, cx| {
-                    let envs = cx
-                        .background_executor()
-                        .spawn(async move {
-                            let output = std::process::Command::new(kernel::bridge_python())
-                                .current_dir(dir)
-                                .args(["-I", "-c", include_str!("../python/bridge.py"), "--list"])
-                                .output()
-                                .ok()?;
-                            serde_json::from_slice::<Vec<String>>(&output.stdout).ok()
-                        })
-                        .await;
-                    let _ = weak.update(cx, |s, cx| {
-                        if let Some(list) = envs {
-                            s.envs = list.clone();
-                            if let Some(d) = &mut s.dialog
-                                && d.kind == "Python environment"
-                            {
-                                d.options = list;
-                                cx.notify()
-                            }
-                        }
-                    });
-                })
-                .detach()
+            "Plots" => self.open_plot(i, 0, w, cx),
+            "Open plotting example" => {
+                match Book::parse(include_bytes!("../examples/plots.ipynb")) {
+                    Ok(b) => {
+                        self.add(b, None, None);
+                        self.current().dirty = true;
+                    }
+                    Err(e) => self.message = e.to_string(),
+                }
             }
+            "Python environment" => self.show_envs(w, cx),
+            "Plot style" => self.prompt(
+                cmd,
+                vec![
+                    "Ember".into(),
+                    "Match editor".into(),
+                    "Library defaults".into(),
+                ],
+                "",
+                w,
+                cx,
+            ),
             "Sort variables" => {
                 let l = &mut self.current().lens;
                 l.sort = (l.sort + 1) % 4;

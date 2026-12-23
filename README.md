@@ -23,7 +23,7 @@ The other entry points are `cargo run --release`, `./scripts/dev.sh`, `./scripts
 
 Use a current Rust toolchain with Cargo, rustfmt and Clippy, plus uv. The native build needs a C/C++ toolchain, pkg-config, Clang, fontconfig, libxcb, libxkbcommon with X11 support, Wayland and OpenSSL. Install a Vulkan loader and GPU driver. The expected Arch package names include `base-devel rust clang pkgconf uv fontconfig libxcb libxkbcommon-x11 wayland openssl vulkan-icd-loader`. Radeon users normally use `vulkan-radeon`. AXON embeds JetBrains Mono 2.304 with its SIL Open Font License. System fonts supply the interface and missing glyphs. Check [Zed GPUI](https://gpui.rs/) and the [GPUI Kit repository](https://github.com/longbridge/gpui-kit) if your distribution differs.
 
-The tested interpreter is CPython 3.13. The bridge uses jupyter_client and the selected interpreter needs ipykernel. Install NumPy, Matplotlib, pandas and PyTorch in that interpreter as needed. The setup script chooses Python 3.13 via uv. Set `AXON_PYTHON_VERSION` before first setup to request a different supported interpreter. Development dependencies live under `.venv`. No activation is required.
+The tested interpreter is CPython 3.13. The bridge uses jupyter_client and the selected interpreter needs ipykernel. Setup includes NumPy, Matplotlib, Seaborn, SciPy and pandas. Add PyTorch to a project interpreter when needed. The setup script chooses Python 3.13 via uv. Set `AXON_PYTHON_VERSION` before first setup to request a different supported interpreter. Development dependencies live under `.venv`. No activation is required.
 
 ### Install or use the binary bundle
 
@@ -41,6 +41,16 @@ The tested interpreter is CPython 3.13. The bridge uses jupyter_client and the s
 5. For [the Sequential example](examples/mlp.ipynb), run setup normally first. Visualize the training cell, then inspect `model`. Hooks observe modules that already exist at capture start. **Inspect run** observes module activations and backward gradients. Normal execution does not install recorder hooks.
 
 Other examples cover [manual BatchNorm](examples/batchnorm.ipynb), [bigram counts and plots](examples/bigram.ipynb), [convolutions](examples/cnn.ipynb), and [attention](examples/transformer.ipynb).
+
+## Matplotlib and Seaborn
+
+Open **Plots → Open plotting example** in an empty notebook, then press **Run all**. The [plotting example](examples/plots.ipynb) uses seeded synthetic data and demonstrates training curves and a Seaborn activation heatmap. It requires the plotting packages, without PyTorch or a GPU.
+
+Normal `plt.show()`, inline figures and Seaborn charts use high-resolution PNG output. Under **Settings → Editor → Plot style**, choose **Ember** for orange and lavender on charcoal, **Match editor** to use your IDE colors, or **Library defaults**. Run the plotting cell again after changing styles. Saved images stay unchanged. Your own Matplotlib or Seaborn styling takes precedence until you switch presets or restart the kernel.
+
+Click a figure or **Explore** to open the viewer. Use the wheel or **+ / −** to zoom up to 8×, drag to pan, press **0** to fit, and use **← / →** to browse figures. **Ctrl+C** copies the raster, **Ctrl+S** exports its original pixels and **Escape** closes the viewer. Export paths are relative to the primary workspace folder unless absolute. Existing destinations are protected.
+
+The crosshair shows interpolated axis coordinates on supported linear and logarithmic plots. It works from saved axis metadata even after the kernel exits. Values describe the cursor location and may fall between data points. Category, time and heatmap axes use numeric coordinates. For vector export use `fig.savefig("figure.svg")` from the notebook.
 
 ## Projects and files
 
@@ -108,12 +118,20 @@ Click inside a pane to focus it. Ctrl+C interrupts the foreground program. Right
 
 ### Environments and recovery
 
-Click the Python path on the status bar to select a discovered executable or enter an absolute path. Changing it drops that tab's current kernel. AXON discovers project virtual environments, common Conda locations and Python executable paths from kernelspecs. It uses the executable to launch ipykernel. Kernelspec wrapper arguments and non-Python kernels are unsupported.
+Open **Python environments** with the Python button at the top, the status bar interpreter, or **Ctrl+Shift+P → Python environment**. The heading shows the target folder. Opening the manager discovers paths without running project interpreters. Selecting a row runs that Python to read package information. Only select trusted executables and install trusted packages.
+
+1. Choose **Create with uv**, enter a fresh directory name such as `.venv` or `.venv 3.13` to request a version, and press Enter. **Create with venv** uses the selected interpreter and pip. Both include ipykernel, Matplotlib, Seaborn and SciPy. Installation needs a package index or populated caches. AXON leaves existing directories alone.
+2. To reuse an environment, select its row or enter the absolute path to its Python executable. AXON lists project environments, installed uv interpreters, common Conda paths, active environments and Python kernelspec executables. Missing dependencies appear beside their names. **Kernel + plots** installs the notebook dependencies in a writable virtual environment. After an interrupted setup, refresh and inspect the folder before retrying.
+3. Use **Install** for space-separated names or exact pins such as `numpy pandas==3.0.0`. Filter installed packages by name. The minus button requests confirmation before uninstalling. These changes target the selected venv directly. Use the terminal for project dependency declarations, `uv add` and `uv sync`. AXON leaves `pyproject.toml` and `uv.lock` unchanged.
+4. Choose **Use for project** to switch the current tab and remember the interpreter for future tabs under this project root. Switching a running kernel requires confirmation and clears its live variables. Other open tabs keep their kernels. Open a new terminal to inherit the selected venv through PATH and VIRTUAL_ENV. Existing shells stay unchanged. Restart kernels after changing packages.
+
+System Python, Conda environments and AXON's private bridge are read-only in the package manager. Kernels require ipykernel and use the selected executable directly. Kernelspec wrapper arguments and non-Python kernels are unsupported.
 
 Settings, session data and recovery notebooks live under `~/.config/axon` or `AXON_HOME`. Edit the generated `settings.toml` and relaunch for other settings. Examples of accepted keys follow.
 
 ```toml
 theme = "Tokyo Night"
+plot_style = "Ember"
 font_family = "JetBrains Mono"
 font_size = 14.0
 cell_radius = 12.0

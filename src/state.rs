@@ -4,6 +4,7 @@ use std::sync::Arc;
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(default)]
 pub struct Settings {
+    pub plot_style: String,
     pub hidden: bool,
     pub show_minimap: bool,
     pub theme: String,
@@ -32,6 +33,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            plot_style: "Ember".into(),
             hidden: false,
             show_minimap: true,
             theme: theme::THEMES[0].into(),
@@ -103,6 +105,8 @@ pub struct Folds {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Session {
+    pub versions: HashMap<String, String>,
+    pub interpreters: HashMap<PathBuf, String>,
     pub roots: Vec<PathBuf>,
     pub folders: Vec<PathBuf>,
     pub expanded: HashSet<PathBuf>,

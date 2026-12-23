@@ -105,3 +105,39 @@ def test_no_auto_trace_and_output_messages(kernel):
         "clear_output",
         "stream",
     ]
+
+
+def test_plot_metadata_and_style(kernel):
+    send, until = kernel
+    send(
+        code="""import matplotlib.pyplot as plt, seaborn as sns
+fig, (left, right) = plt.subplots(1, 2)
+sns.lineplot(x=[1,2,3], y=[3,2,1], ax=left)
+left.set_xlabel("train step")
+right.semilogy([1,2,3],[10,20,30])
+print(left.lines[0].get_color())
+plt.show()"""
+    )
+    events = until()
+    assert events[-1]["status"] == "ok", str(events)[:1500]
+    assert "#ff812f" in str(events)[:500]
+    plot = next(
+        a["output"]
+        for a in events
+        if "image/png" in a.get("output", {}).get("data", {})
+    )
+    meta = plot["metadata"]["image/png"]
+    assert meta["width"] > 500 and meta["height"] > 100
+    axes = meta["axon_axes"]
+    assert len(axes) == 2
+    assert axes[0]["labels"][0] == "train step"
+    assert axes[1]["log"] == [False, True]
+    assert axes[0]["bounds"][2] < axes[1]["bounds"][0]
+    send(code="plt.rcParams['lines.linewidth']=3.8")
+    until()
+    send(code="print(plt.rcParams['lines.linewidth'])")
+    assert "3.8" in str(until())
+    send(code="print(plt.rcParams['lines.linewidth'])", plot_style=False)
+    assert "3.8" not in str(
+        [e["output"] for e in until() if e.get("event") == "output"]
+    )

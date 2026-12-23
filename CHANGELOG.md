@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0 · fourth local build
+
+- Added Matplotlib and Seaborn plot styling, a high-resolution figure viewer with coordinate inspection, and the training diagnostics notebook.
+- Added project Python selection, environment creation with uv or venv, package management and new terminal activation.
+
 ## 0.1.0 · third local build
 
 - Added multi-folder projects, a keyboard-driven file tree, native choosers and editing for Python and other text files.

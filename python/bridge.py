@@ -12,7 +12,6 @@ from pathlib import Path
 from queue import Empty, Full, Queue
 
 from jupyter_client import KernelManager
-from jupyter_client.kernelspec import KernelSpecManager
 
 OUTPUTS = {
     "stream",
@@ -29,19 +28,6 @@ def emit(event, **fields):
     print(json.dumps(dict(v=1, event=event, **fields), allow_nan=False), flush=True)
 
 
-def environments():
-    paths = [sys.executable, "/usr/bin/python3", ".venv/bin/python", "venv/bin/python"]
-    for k in ("VIRTUAL_ENV", "CONDA_PREFIX"):
-        if k in os.environ:
-            paths.append(os.environ[k] + "/bin/python")
-    for root in ("miniconda3/envs", "anaconda3/envs", ".conda/envs", ".virtualenvs"):
-        paths.extend((Path.home() / root).glob("*/bin/python"))
-    for spec in KernelSpecManager().get_all_specs().values():
-        if spec["spec"].get("language") == "python":
-            paths.append(spec["spec"]["argv"][0])
-    return list(dict.fromkeys(os.path.abspath(p) for p in paths if os.path.isfile(p)))
-
-
 class Bridge:
     def __init__(self):
         self.work = Queue(64)
@@ -50,6 +36,7 @@ class Bridge:
         self.km = None
         self.client = None
         self.directory = None
+        self.plot_style = None
         self.loaded = False
         self.cancel = False
 
@@ -115,20 +102,24 @@ class Bridge:
             MPLBACKEND="module://matplotlib_inline.backend_inline",
             PYTHONSAFEPATH="1",
         )
+        prefix = Path(python).parent.parent
+        if (prefix / "pyvenv.cfg").is_file():
+            env["VIRTUAL_ENV"] = str(prefix)
+            env["PATH"] = str(prefix / "bin") + os.pathsep + env.get("PATH", "")
+        else:
+            env.pop("VIRTUAL_ENV", None)
         self.km.start_kernel(
             stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=env
         )
         self.client = self.km.client()
         self.client.start_channels()
         self.client.wait_for_ready(timeout=25)
-        self.execute(
-            "import importlib.util as _au\nif _au.find_spec('matplotlib'):\n get_ipython().run_line_magic('matplotlib','inline')\ndel _au"
-        )
         emit("ready", pid=getattr(self.km.provisioner, "pid", None))
 
     def close(self):
         km, client, directory = self.km, self.client, self.directory
         self.km = self.client = self.directory = None
+        self.plot_style = None
         self.loaded = False
         try:
             if client is not None:
@@ -239,6 +230,23 @@ class Bridge:
             self.loaded = True
         return self.execute(f"_axon['request'](get_ipython().user_ns,{m!r})")
 
+    def plots(self, palette):
+        if self.plot_style == palette:
+            return
+        if self.plot_style is None:
+            source = Path(__file__).with_name("plots.py").read_text()
+            self.execute(
+                "import importlib.util as _au\n_axon_plots={}\n"
+                "if _au.find_spec('matplotlib'):\n"
+                " get_ipython().run_line_magic('matplotlib','inline')\n"
+                f" exec({source!r},_axon_plots)\n"
+                "del _au"
+            )
+        self.execute(
+            f"if _axon_plots: _axon_plots['configure'](get_ipython(),{palette!r})"
+        )
+        self.plot_style = palette
+
     def handle(self, m):
         key = m["key"]
         self.cancel = False
@@ -246,6 +254,11 @@ class Bridge:
         if m["cmd"] != "run":
             emit("lens", key=key, data=self.lens(m))
             return
+        palette = m.get("plot_style", "ember")
+        try:
+            self.plots(palette)
+        except ValueError as exc:
+            emit("plot_warning", message="Plot setup failed • " + str(exc))
         mode = m.get("mode", "normal")
         tracing = mode in ("visualize", "inspect")
         if tracing:
@@ -316,7 +329,4 @@ class Bridge:
 
 
 if __name__ == "__main__":
-    if "--list" in sys.argv:
-        print(json.dumps(environments()))
-    else:
-        Bridge().run()
+    Bridge().run()

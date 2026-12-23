@@ -665,6 +665,8 @@ impl Render for Axon {
             self.rendered_tab = self.tab().id;
             if self.dialog.is_none()
                 && self.prefs.is_none()
+                && !self.envs.open
+                && self.viewer.is_none()
                 && !self.terminal_focus.is_focused(w)
                 && !self.project.focus.is_focused(w)
             {
@@ -679,6 +681,8 @@ impl Render for Axon {
             .is_some_and(|hit| self.tab().path.as_ref() == Some(&hit.path))
             && self.dialog.is_none()
             && self.prefs.is_none()
+            && !self.envs.open
+            && self.viewer.is_none()
         {
             let hit = self.project.pending.take().unwrap();
             if hit.len > 0 {
@@ -704,16 +708,28 @@ impl Render for Axon {
         if let Some(editor) = &text_editor
             && self.dialog.is_none()
             && self.prefs.is_none()
+            && !self.envs.open
+            && self.viewer.is_none()
             && self.project.menu.is_none()
             && self.focus.is_focused(w)
         {
             editor.update(cx, |e, cx| e.focus(w, cx));
         }
-        if !self.suggestions.is_empty() && self.dialog.is_none() && self.prefs.is_none() {
+        if !self.suggestions.is_empty()
+            && self.dialog.is_none()
+            && self.prefs.is_none()
+            && !self.envs.open
+            && self.viewer.is_none()
+        {
             let opts = std::mem::take(&mut self.suggestions);
             self.prompt("Complete", opts, "", w, cx)
         }
-        if self.tab().prompt.is_some() && self.dialog.is_none() && self.prefs.is_none() {
+        if self.tab().prompt.is_some()
+            && self.dialog.is_none()
+            && self.prefs.is_none()
+            && !self.envs.open
+            && self.viewer.is_none()
+        {
             self.prompt(
                 if self.tab().password {
                     "Password"
@@ -842,6 +858,41 @@ impl Render for Axon {
                     .flex_1()
                     .justify_end()
                     .gap_1()
+                    .when(width > 970., |r| {
+                        r.child(
+                            button("Python environment", "braces", "", p.text, cx)
+                                .bg(rgb(p.paper))
+                                .border_1()
+                                .border_color(rgb(p.border))
+                                .gap_2()
+                                .child(
+                                    label(
+                                        self.session
+                                            .versions
+                                            .get(&t.python)
+                                            .map(|v| {
+                                                format!(
+                                                    "Python {}",
+                                                    v.split('.')
+                                                        .take(2)
+                                                        .collect::<Vec<_>>()
+                                                        .join(".")
+                                                )
+                                            })
+                                            .unwrap_or_else(|| {
+                                                format!(
+                                                    "Python · {}",
+                                                    environments::short(&t.python)
+                                                )
+                                            }),
+                                        p.text,
+                                    )
+                                    .max_w(px(105.))
+                                    .truncate(),
+                                )
+                                .child(icon("chevron-down", p.sub)),
+                        )
+                    })
                     .child(button(
                         "Sidebar",
                         "panel-left",
@@ -910,6 +961,15 @@ impl Render for Axon {
                 p.purple,
                 cx,
             ))
+            .when(available > 550., |r| {
+                r.child(button(
+                    "Plots",
+                    "chart-line",
+                    if available > 850. { "Plots" } else { "" },
+                    p.number,
+                    cx,
+                ))
+            })
             .child(div().flex_1())
             .child(button(
                 "Insert below",
@@ -1201,7 +1261,7 @@ impl Render for Axon {
             .text_color(rgb(palette().text))
             .text_size(px(13.))
             .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
-                if s.dialog.is_some() || s.prefs.is_some() {
+                if s.dialog.is_some() || s.prefs.is_some() || s.envs.open || s.viewer.is_some() {
                     return;
                 }
                 for path in &paths.0 {
@@ -1254,6 +1314,12 @@ impl Render for Axon {
         if self.prefs.is_some() {
             root = root.child(self.preferences(w, cx))
         }
+        if self.viewer.is_some() {
+            root = root.child(self.plot_panel(w, cx))
+        }
+        if self.envs.open {
+            root = root.child(self.env_panel(w, cx))
+        }
         if let Some(pos) = self.project.menu {
             root = root.child(self.file_menu(pos, w, cx))
         }
@@ -1280,7 +1346,14 @@ impl Render for Axon {
                 "Font size" => "Editor and terminal size in pixels",
                 "Cell corners" => "Cell corner radius in pixels",
                 "Input" | "Password" => t.prompt.as_deref().unwrap_or("Input"),
-                "Python environment" => "Select Python or type an absolute executable path",
+                "Plot actions" => "No figures yet · Run a plotting cell or open the example",
+                "Export figure" => "Save original image · path relative to workspace",
+                "Interpreter path" => "Absolute path to a trusted Python executable",
+                "New uv environment" => "New folder and optional Python version · e.g. .venv 3.13",
+                "New Python venv" => "New folder · uses the selected Python",
+                "Install packages" => "Trusted packages · e.g. numpy pandas==3.0.0",
+                "Switch Python?" => "Switching clears this notebook’s live variables",
+                "Plot style" => "Plot style · applies to the next run",
 
                 "Visualize" => "Record",
                 other => other,

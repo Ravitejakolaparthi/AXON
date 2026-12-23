@@ -10,6 +10,8 @@ See [README](README.md) for Linux dependencies, environment selection, commands,
 
 ## Delivered
 
+- High-resolution Matplotlib and Seaborn figures, three plot presets, a native figure viewer with zoom, pan, coordinate inspection, copy and original-image export, and a runnable training diagnostics example.
+- Project interpreter manager with uv and standard venv creation, package listing and filtering, installation, removal confirmation, notebook package setup and per-folder defaults for new tabs and terminal sessions.
 - Multi-folder Explorer with a native chooser, session and expansion restore, recent projects, lazy tree, file and folder operations, drag and drop, guarded Trash and a terminal in the chosen folder. Quick Open and workspace search include notebook sources. File tabs edit UTF-8 text and highlight Python.
 - Keyboard navigation and two-step workspace shortcuts. A rounded Settings popup groups appearance, editor, workspace, terminal, Neural Lens and keymap controls. Apply establishes the point to which Cancel reverts.
 - Rounded cells, inset panels, a searchable settings dialog, Tokyo Night, One Dark Pro, Nord, 19 editable syntax colors and four bundled JetBrains Mono faces.
@@ -21,21 +23,22 @@ See [README](README.md) for Linux dependencies, environment selection, commands,
 - Private per-tab Jupyter IPC, interpreter selection, interrupt, restart, execution ranges, input prompts, counters, duration, memory, run history, display updates, clear-output handling and native rendering of plots, text, JSON and errors.
 - Tensor and array summaries, gradients, axis permutation, slice and page controls, heatmap, numerical preview, bars, lines, histogram, pinning, SVG and PNG export, nested model inspection, shared-parameter accounting and dense-weight diagrams.
 - Module observations, manual network recording, backward/accumulation classification, measured in-place updates, optimizer state, autograd traversal, local operation graph, recorded playback, selected numerical formulas, loss history and heuristic diagnostic warnings.
-- Six notebooks, scriptable development and test commands, desktop entry, SVG icon, Arch package, Linux tarball tooling and an unexecuted hosted CI definition. No push, publication, global Python installation or system-wide installation was performed.
+- Seven notebooks, scriptable development and test commands, desktop entry, SVG icon, Arch package, Linux tarball tooling and an unexecuted hosted CI definition. No push, publication, global Python installation or system-wide installation was performed.
 
 ## Acceptance evidence
 
-Tested on Arch Linux with the Ryzen 5 5500U, Rust 1.100.1, GPUI 0.3.0 via gpui-kit 1.1.0, Python 3.13.14, jupyter_client 8.10.0, ipykernel 7.4.0, nbformat 5.11.1, NumPy 2.5.5, PyTorch 2.16.0+cpu, Matplotlib 3.11.2, Jedi 0.20.2 and Ruff 0.17.8. The renderer used native Linux windows. Tensor tests ran on CPU.
+Tested on Arch Linux with the Ryzen 5 5500U, Rust 1.100.1, GPUI 0.3.0 via gpui-kit 1.1.0, Python 3.13.14, jupyter_client 8.10.0, ipykernel 7.4.0, nbformat 5.11.1, NumPy 2.5.5, PyTorch 2.16.0+cpu, Matplotlib 3.11.2, Seaborn 0.13.2, SciPy 1.18.1, uv 0.14.0, Jedi 0.20.2 and Ruff 0.17.8. The renderer used native Linux windows. Tensor tests ran on CPU.
 
 | Check | Observed result |
 | --- | --- |
 | Setup, Cargo lock and optimized build | Passed. Release binary in target/release |
 | Cargo fmt, check, Clippy with warnings denied | Passed, including test-only code for Clippy |
-| Rust tests | 13 passed. Project file safety, directory expansion, links, CRLF, text search, keyboard sequences, RGB overrides and a real PTY test covering resize, history search, alternate screen and exit. Round trips, nested sections, malformed and large input, concurrent destination protection, display updates, ANSI, SVG restrictions, replay and PNG export |
-| Ruff format, Ruff check, ty 1.5.0, pytest | Runtime source type checks passed. 16 Python tests passed including real kernel subprocesses |
+| Rust tests | 15 passed. Plot coordinate transforms, terminal environment selection, project file safety, directory expansion, links, CRLF, text search, keyboard sequences, RGB overrides and a real PTY test covering resize, history search, alternate screen and exit. Round trips, nested sections, malformed and large input, concurrent destination protection, display updates, ANSI, SVG restrictions, replay and PNG export |
+| Ruff format, Ruff check, ty 1.5.0, pytest | Runtime source type checks passed. 20 Python tests passed including real kernel subprocesses |
 | Manual Makemore and BatchNorm | Matched plain loss, gradients, parameters and RNG state. Five actual manual writes captured. Weak-reference cleanup checked |
 | Modules and optimizers | Sequential layer observations, non-leaf hooks, shared and disconnected parameters, SGD momentum, Adam and AdamW verified against reference updates |
 | Kernel lifecycle | Variables persisted, input succeeded, sleep interrupted, restart cleared variables, forced kernel death was detected and a fresh execution succeeded |
+| Plot and environment smoke | AXON created a fresh uv environment, persisted its interpreter, ran Matplotlib and Seaborn cells, read back linear-axis metadata, opened both figures, exported distinct PNG files and reloaded the saved notebook with nbformat. Independent uv and standard venv checks created environments, installed a pinned package and removed it. Discovery left a test executable untouched. |
 | Desktop smoke | Passed on X11 and Wayland. GPUI opened the palette, typed 42, executed it, recorded Makemore, stepped stored data, inspected W1.grad, ran Matplotlib, saved and reopened a temporary file. Python nbformat validated it. Jupyter Server 2.21.3 reopened the three cells, the result 42 and the PNG through FileContentsManager. The kernel PID disappeared after disconnect |
 | Workspace smoke | A temporary project opened, a Python file was edited, saved and renamed, a notebook was created, a search match selected and tabs switched. The driver traversed the Settings pages, checked Apply and Cancel, copied and moved files across two roots, then removed the additional root. A separate private D-Bus fixture received native Open Folder and Open File requests and returned working paths. The Trash prompt defaulted to Cancel. Confirming moved a disposable copy to isolated GIO Trash on ext4 while preserving its original. GIO refused Trash on the system temporary mount. The installed desktop picker and pointer-driven drag and drop were not exercised end to end. |
 | Terminal smoke | A native window started Fish, executed pwd, split the terminal, ran Python and ls, checked the resized grid, searched, expanded, hid, reopened and closed sessions. Theme, syntax and font settings persisted in a temporary profile. |
@@ -54,6 +57,9 @@ Tested on Arch Linux with the Ryzen 5 5500U, Rust 1.100.1, GPUI 0.3.0 via gpui-k
 The synthetic scroll advanced 60 logical pixels per callback for 120 callbacks. It took 2.045 seconds to reach item 63, approximately 58.7 callbacks/s. A separate run overlapping other desktop work took 5.479 seconds for the same distance. These samples show substantial variability. The final sample retained 48 untouched editors. This misses the 60 FPS target. No compositor presentation measurements were taken. A separate debug parser fixture with 1,200 cells and a 1 MB stream parsed in 29 ms in an early run.
 
 ## Partial features and engineering risks
+
+- The plot viewer inspects raster snapshots. Values describe cursor positions on the axes. Live widget backends, point snapping, 3D interactions and native vector export are outstanding. Metadata covers up to 32 rectilinear axes with linear or log scales. Raster limits are 16 megapixels and 8192 pixels per side.
+- The project environment manager leaves dependency manifests and lockfiles to the terminal. The package editor supports simple names and exact pins, and lists the first 200 matches. Environments require user selection. Failed provisioning can leave a partially created local environment.
 
 - The terminal covers interactive local shells. Extension-driven shell integration, remote session restoration, automatic command navigation, clickable links and comprehensive IME support are outstanding. Keyboard support targets common VT sequences. SGR mouse tracking covers left-button events and scrolling. The PTY supports alternate screens, but broad compatibility with full-screen programs remains untested. Font overrides should use a monospace family. Zoom and split proportions are session-local.
 

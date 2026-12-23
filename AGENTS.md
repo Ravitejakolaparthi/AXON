@@ -11,3 +11,5 @@ Keep Explorer file operations in src/project and the settings popup in src/prefe
 Use scripts/smoke-project.sh for isolated file and settings checks and scripts/smoke-chooser.sh
 for native picker requests on a private test bus. Keep user-edited examples out of packages
 by setting AXON_EXAMPLES_DIR to a clean copy of the tracked examples when staging releases.
+Run scripts/smoke-plots.sh to exercise plot output and a temporary uv environment.
+Keep interpreter discovery passive and package writes isolated to user-selected virtual environments.

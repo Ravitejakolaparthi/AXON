@@ -43,3 +43,9 @@ Shell and notebook state are independent. Shell processes start on explicit requ
 A UTF-8 text tab reuses one internal editor cell. Normal saves serialize its text. Recovery writes use the notebook snapshot format. Notebook structural actions are disabled for text tabs. Copies stage data in the destination directory. Moves and the final copy step use Linux no-replace rename. The native chooser uses GPUI's desktop portal support. The command palette also accepts typed paths.
 
 `src/preferences.rs` keeps an in-memory copy of the last applied settings while the popup is open. Preview changes update the UI, Apply saves the current values as the new baseline, and Cancel restores that baseline.
+
+## Figures and Python environments
+
+The bridge sends the bundled plots.py into the selected kernel when the first code cell runs. It registers an IPython PNG formatter and watches the last Matplotlib draw to capture tightly cropped axis bounds. Each output carries regular image/png bytes and optional metadata for numeric coordinates. The viewer interpolates in image coordinates, with log transforms for log axes. The renderer caches up to 16 rasters with a 32 MiB compressed-byte budget. Weak references invalidate entries on document changes.
+
+The environment manager runs a separate copy of environments.py under the bridge interpreter. Scanning reads paths and pyvenv.cfg files. Inspecting a trusted selection invokes Python explicitly with isolated mode. Mutating commands validate the interpreter prefix, exclude the bridge runtime and pass argument arrays directly to uv or pip. Neither process is a sandbox. Selection is stored in local session data by project root, separate from notebook metadata. Live tabs have independent kernel generations.

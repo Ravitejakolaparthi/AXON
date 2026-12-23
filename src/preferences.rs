@@ -8,7 +8,11 @@ const PAGES: [(&str, &str, &str); 6] = [
         "palette",
         "theme colors font size corners syntax",
     ),
-    ("Editor", "file-pen", "wrap notebook autosave minimap"),
+    (
+        "Editor",
+        "file-pen",
+        "wrap notebook autosave minimap plots matplotlib seaborn",
+    ),
     (
         "Workspace",
         "folder-open",
@@ -249,6 +253,7 @@ impl Axon {
                         cfg.primary = defaults.primary;
                     }
                     Some(1) => {
+                        cfg.plot_style = defaults.plot_style;
                         cfg.wrap = defaults.wrap;
                         cfg.autosave_ms = defaults.autosave_ms;
                         self.mini = true;
@@ -460,30 +465,36 @@ impl Axon {
                     );
             }
             1 => {
-                content = content
-                    .child(
-                        setting("Word wrap", "Wrap long lines in the editor")
-                            .child(switch("Wrap", cfg.wrap, cx)),
-                    )
-                    .child(line())
-                    .child(
-                        setting("Notebook minimap", "Show a scrollable outline beside cells")
-                            .child(switch("Minimap", self.mini, cx)),
-                    )
-                    .child(line())
-                    .child(
-                        setting("Auto save", "Update named files after editing stops")
-                            .child(switch("Autosave", cfg.autosave_ms != 0, cx)),
-                    )
-                    .when(cfg.autosave_ms != 0, |r| {
-                        r.child(
-                            setting("Save delay", "Time since the last edit").child(stepper(
-                                "Delay",
-                                format!("{} ms", cfg.autosave_ms),
-                                cx,
-                            )),
+                content =
+                    content
+                        .child(
+                            setting("Plot style", "Matplotlib and Seaborn · next run")
+                                .child(choose("Plot style", &cfg.plot_style, cx)),
                         )
-                    });
+                        .child(line())
+                        .child(
+                            setting("Word wrap", "Wrap long lines in the editor")
+                                .child(switch("Wrap", cfg.wrap, cx)),
+                        )
+                        .child(line())
+                        .child(
+                            setting("Notebook minimap", "Show a scrollable outline beside cells")
+                                .child(switch("Minimap", self.mini, cx)),
+                        )
+                        .child(line())
+                        .child(
+                            setting("Auto save", "Update named files after editing stops")
+                                .child(switch("Autosave", cfg.autosave_ms != 0, cx)),
+                        )
+                        .when(cfg.autosave_ms != 0, |r| {
+                            r.child(
+                                setting("Save delay", "Time since the last edit").child(stepper(
+                                    "Delay",
+                                    format!("{} ms", cfg.autosave_ms),
+                                    cx,
+                                )),
+                            )
+                        });
             }
             2 => {
                 content = content

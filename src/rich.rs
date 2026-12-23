@@ -1,7 +1,7 @@
 use super::*;
 use base64::Engine;
 use ui::*;
-fn decode_raster(raw: &str, format: ImageFormat) -> Option<Arc<Image>> {
+pub fn decode_raster(raw: &str, format: ImageFormat) -> Option<Arc<Image>> {
     if raw.len() > 32 * 1024 * 1024 {
         return None;
     }
@@ -196,41 +196,97 @@ impl Axon {
                     t.list.remeasure();
                     cx.notify()
                 }));
-            if let Some((mime, format, ext)) = [
-                ("image/png", ImageFormat::Png, "png"),
-                ("image/jpeg", ImageFormat::Jpeg, "jpeg"),
-            ]
-            .into_iter()
-            .find(|(m, _, _)| d.get(*m).is_some())
-            {
-                let raw = lines(&d[mime]);
-                if let Some(image) = decode_raster(&raw, format) {
-                    output = output
+            if let Some((image, ext)) = self.rasters.get(c, j) {
+                let dim = imagesize::blob_size(&image.bytes).unwrap();
+                let p = palette();
+                let height =
+                    (740. * dim.height as f32 / (dim.width.max(1) as f32)).clamp(160., 365.);
+                let open =
+                    move |s: &mut Self, _: &ClickEvent, w: &mut Window, cx: &mut Context<Self>| {
+                        cx.stop_propagation();
+                        s.open_plot(i, j, w, cx);
+                    };
+                let dark = o["metadata"]["image/png"].get("axon_axes").is_some()
+                    && self.settings.plot_style == "Ember";
+                let caption = if o["metadata"]["image/png"].get("axon_axes").is_some() {
+                    "Figure"
+                } else {
+                    "Image"
+                };
+                output = output.child(
+                    col()
+                        .rounded(px(9.))
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(rgb(p.border))
+                        .flex_none()
                         .child(
-                            img(image.clone())
+                            div()
+                                .id(format!("image-{id}"))
+                                .flex()
+                                .justify_center()
+                                .items_center()
+                                .flex_none()
                                 .w_full()
-                                .h(px(if expand { 740. } else { 310. }))
-                                .object_fit(ObjectFit::Contain),
+                                .h(px(height))
+                                .bg(rgb(if dark { 0x101015 } else { p.side }))
+                                .cursor_pointer()
+                                .child(
+                                    img(image.clone())
+                                        .w(px(740.))
+                                        .max_w_full()
+                                        .h(px(height))
+                                        .max_h(px(height))
+                                        .object_fit(ObjectFit::Contain),
+                                )
+                                .on_click(cx.listener(open)),
                         )
                         .child(
                             row()
-                                .child(toggle.child(if expand { "Fit" } else { "Zoom" }))
-                                .child(hit(format!("save-{id}")).child("Save image").on_click(
-                                    cx.listener(move |s, _, _, cx| {
-                                        let p = s.dir.join(format!("plot-{}-{j}.{ext}", i + 1));
-                                        s.message = if p.exists() {
-                                            "Image already exists".into()
-                                        } else {
-                                            axon_notebook::create_new(&p, &image.bytes)
-                                                .map(|_| format!("Saved {}", p.display()))
-                                                .unwrap_or_else(|e| e.to_string())
-                                        };
-                                        cx.notify()
-                                    }),
-                                )),
-                        );
-                    continue;
-                }
+                                .gap_2()
+                                .px_2()
+                                .h(px(34.))
+                                .bg(rgb(p.paper))
+                                .text_size(px(12.))
+                                .child(icon("chart-line", p.number))
+                                .child(
+                                    label(
+                                        format!("{caption}   ·   {} × {}", dim.width, dim.height),
+                                        p.sub,
+                                    )
+                                    .truncate()
+                                    .flex_1(),
+                                )
+                                .child(
+                                    hit(format!("copy-{id}"))
+                                        .child(icon("copy", p.sub))
+                                        .child("Copy")
+                                        .on_click(cx.listener(move |s, _, _, cx| {
+                                            cx.stop_propagation();
+                                            cx.write_to_clipboard(ClipboardItem::new_image(&image));
+                                            s.message = "Image copied".into();
+                                            cx.notify()
+                                        })),
+                                )
+                                .child(
+                                    hit(format!("save-{id}"))
+                                        .child(icon("download", p.sub))
+                                        .child(ext.to_uppercase())
+                                        .on_click(cx.listener(move |s, _, w, cx| {
+                                            cx.stop_propagation();
+                                            s.open_plot(i, j, w, cx);
+                                            s.plot_action("Export", w, cx)
+                                        })),
+                                )
+                                .child(
+                                    hit(format!("view-{id}"))
+                                        .child(icon("expand", p.blue))
+                                        .child(label("Explore", p.blue))
+                                        .on_click(cx.listener(open)),
+                                ),
+                        ),
+                );
+                continue;
             }
             if let Some(raw) = d["image/svg+xml"].as_str()
                 && safe_svg(raw)

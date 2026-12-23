@@ -1,8 +1,10 @@
 mod commands;
+mod environments;
 mod kernel;
 mod language;
 mod math;
 mod panel;
+mod plots;
 mod preferences;
 mod project;
 mod rich;
@@ -37,6 +39,8 @@ struct Prompt {
 }
 struct Axon {
     math: math::Math,
+    viewer: Option<plots::Viewer>,
+    rasters: plots::RasterCache,
     tabs: Vec<Tab>,
     active: usize,
     rendered_tab: usize,
@@ -60,7 +64,7 @@ struct Axon {
     last_d: Option<Instant>,
     drag: Option<(usize, f32, f32)>,
     find: String,
-    envs: Vec<String>,
+    envs: environments::Manager,
     rss: String,
     suggestions: Vec<String>,
     issues: Vec<V>,
@@ -114,6 +118,8 @@ impl Axon {
         focus.focus(w, cx);
         let mut this = Self {
             math: Default::default(),
+            viewer: None,
+            rasters: Default::default(),
             tabs: vec![],
             active: 0,
             rendered_tab: 0,
@@ -138,7 +144,7 @@ impl Axon {
             last_d: None,
             drag: None,
             find: String::new(),
-            envs: vec![],
+            envs: Default::default(),
             rss: String::new(),
             suggestions: vec![],
             issues: vec![],
@@ -259,14 +265,15 @@ impl Axon {
             self.session.recent.insert(0, p.clone());
             self.session.recent.truncate(25);
         }
-        self.tabs.push(Tab::new(
-            self.next_id,
-            b,
-            path,
-            bytes,
-            default_python(&self.settings),
-            folds,
-        ));
+        let root = self.project_root(path.as_deref());
+        let python = self
+            .session
+            .interpreters
+            .get(&root)
+            .cloned()
+            .unwrap_or_else(|| default_python(&self.settings));
+        self.tabs
+            .push(Tab::new(self.next_id, b, path, bytes, python, folds));
         self.next_id += 1;
         self.active = self.tabs.len() - 1
     }
@@ -525,6 +532,15 @@ impl Axon {
         let t = self.tab();
         m["v"] = json!(1);
         m["python"] = json!(t.python);
+        m["plot_style"] = match self.settings.plot_style.as_str() {
+            "Library defaults" => json!(false),
+            "Match editor" => {
+                let p = theme::palette();
+                let hex = |v: u32| format!("#{v:06x}");
+                json!({"canvas":hex(p.side),"text":hex(p.text),"grid":hex(p.comment),"series":[hex(p.blue),hex(p.purple),hex(p.green),hex(p.gold),hex(p.red),hex(p.cyan)]})
+            }
+            _ => json!("ember"),
+        };
         if m.get("key").is_none() {
             m["key"] = json!(
                 t.book
@@ -649,6 +665,10 @@ fn main() {
                 let view = cx.new(|cx| Axon::new(dir, paths, settings, session, w, cx));
                 if std::env::var_os("AXON_PROFILE_SCROLL").is_some() {
                     scroll_test(view.clone(), w, 0, Instant::now())
+                }
+                #[cfg(feature = "ui-smoke")]
+                if std::env::var_os("AXON_PLOTS_TEST").is_some() {
+                    environments::smoke(view.clone(), w, cx);
                 }
                 #[cfg(feature = "ui-smoke")]
                 if std::env::var_os("AXON_PROJECT_TEST").is_some() {
