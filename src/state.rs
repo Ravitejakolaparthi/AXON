@@ -1,0 +1,377 @@
+use super::*;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct Settings {
+    pub font_size: f32,
+    pub line_height: f32,
+    pub autosave_ms: u64,
+    pub wrap: bool,
+    pub trace_ops: usize,
+    pub trace_mb: usize,
+    pub minimap: f32,
+    pub left: f32,
+    pub right: f32,
+    pub primary: u32,
+    pub python: String,
+    pub shortcuts: HashMap<String, String>,
+    pub large_grad: f64,
+    pub small_grad: f64,
+    pub update_warning: f64,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            font_size: 14.,
+            line_height: 1.5,
+            autosave_ms: 1800,
+            wrap: false,
+            trace_ops: 384,
+            trace_mb: 256,
+            minimap: 64.,
+            left: 214.,
+            right: 356.,
+            primary: 0x8B9CFF,
+            python: String::new(),
+            shortcuts: HashMap::new(),
+            large_grad: 100.,
+            small_grad: 1e-7,
+            update_warning: 0.2,
+        }
+    }
+}
+pub fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os("AXON_HOME").unwrap_or_else(|| {
+        PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+            .join(".config/axon")
+            .into_os_string()
+    }))
+}
+impl Settings {
+    pub fn load() -> Self {
+        let p = home().join("settings.toml");
+        if let Ok(s) = fs::read_to_string(&p) {
+            return toml::from_str(&s).unwrap_or_else(|e| {
+                eprintln!("{e}");
+                Self::default()
+            });
+        }
+        let cfg = Self::default();
+        let _ = fs::create_dir_all(home());
+        let _ = atomic(&p, toml::to_string_pretty(&cfg).unwrap().as_bytes(), None);
+        cfg
+    }
+}
+#[derive(Default, Serialize, Deserialize, Clone)]
+#[serde(default)]
+pub struct Folds {
+    pub input: HashSet<String>,
+    pub output: HashSet<String>,
+    pub section: HashSet<String>,
+}
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Session {
+    pub recent: Vec<PathBuf>,
+    pub open: Vec<PathBuf>,
+    pub folds: HashMap<PathBuf, Folds>,
+}
+impl Session {
+    pub fn load() -> Self {
+        fs::read(home().join("session.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+}
+#[derive(Default)]
+pub struct Lens {
+    pub vars: Vec<V>,
+    pub object: V,
+    pub pins: Vec<V>,
+    pub trace: Vec<V>,
+    pub previous: Vec<V>,
+    pub step: usize,
+    pub playing: bool,
+    pub speed: usize,
+    pub page: usize,
+    pub view: usize,
+    pub grad: bool,
+    pub zoom: f32,
+    pub losses: Vec<f64>,
+    pub notice: String,
+    pub filter: String,
+    pub scale: usize,
+    pub selected: Option<usize>,
+}
+pub struct Tab {
+    pub id: usize,
+    pub book: Book,
+    pub path: Option<PathBuf>,
+    pub original: Option<Arc<Vec<u8>>>,
+    pub rev: u64,
+    pub dirty: bool,
+    pub saving: bool,
+    pub current: usize,
+    pub anchor: Option<usize>,
+    pub editing: bool,
+    pub editors: HashMap<String, Entity<EditorState>>,
+    pub list: ListState,
+    pub visible: Vec<usize>,
+    pub folds: Folds,
+    pub expanded: HashSet<String>,
+    pub undo: Vec<Book>,
+    pub redo: Vec<Book>,
+    pub tx: Option<async_channel::Sender<V>>,
+    pub python: String,
+    pub state: String,
+    pub running: String,
+    pub times: HashMap<String, f64>,
+    pub pid: u64,
+    pub lens: Lens,
+    pub pending_clear: bool,
+    pub displays: HashMap<String, Vec<(String, usize)>>,
+    pub history: Vec<String>,
+    pub stale: HashSet<String>,
+    pub prompt: Option<String>,
+    pub generation: usize,
+}
+impl Tab {
+    pub fn new(
+        id: usize,
+        book: Book,
+        path: Option<PathBuf>,
+        bytes: Option<Vec<u8>>,
+        python: String,
+        folds: Folds,
+    ) -> Self {
+        let visible = book.visible(&folds.section);
+        let list = ListState::new(visible.len(), ListAlignment::Top, px(200.));
+        Self {
+            id,
+            book,
+            path,
+            original: bytes.map(Arc::new),
+            rev: 0,
+            dirty: false,
+            saving: false,
+            current: 0,
+            anchor: None,
+            editing: false,
+            editors: HashMap::new(),
+            list,
+            visible,
+            folds,
+            expanded: HashSet::new(),
+            undo: vec![],
+            redo: vec![],
+            tx: None,
+            python,
+            state: "Offline".into(),
+            running: String::new(),
+            times: HashMap::new(),
+            pid: 0,
+            lens: Lens {
+                zoom: 1.,
+                speed: 2,
+                ..Default::default()
+            },
+            pending_clear: false,
+            displays: HashMap::new(),
+            history: vec![],
+            stale: HashSet::new(),
+            prompt: None,
+            generation: 0,
+        }
+    }
+    pub fn title(&self) -> String {
+        self.path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| format!("Untitled {}.ipynb", self.id))
+    }
+    pub fn selection(&self) -> std::ops::Range<usize> {
+        let a = self.anchor.unwrap_or(self.current);
+        a.min(self.current)..(a.max(self.current) + 1).min(self.book.cells.len())
+    }
+    pub fn refresh(&mut self) {
+        let fresh = self.book.visible(&self.folds.section);
+        if self.visible != fresh {
+            self.visible = fresh;
+            self.list
+                .splice(0..self.list.item_count(), self.visible.len())
+        } else {
+            self.list.remeasure()
+        }
+        self.current = self.current.min(self.book.cells.len().saturating_sub(1));
+        self.anchor = None;
+    }
+    pub fn jump(&mut self, i: usize) {
+        self.current = i.min(self.book.cells.len().saturating_sub(1));
+        self.editing = false;
+        if !self.visible.contains(&self.current) {
+            self.folds.section.clear();
+            self.refresh()
+        }
+        if let Some(pos) = self.visible.iter().position(|v| *v == self.current) {
+            self.list.scroll_to_reveal_item(pos)
+        }
+    }
+    pub fn checkpoint(&mut self) {
+        if self.undo.len() >= 64 {
+            self.undo.remove(0);
+        }
+        self.undo.push(self.book.clone());
+        self.redo.clear()
+    }
+    pub fn replay(&mut self, redo: bool) {
+        let (source, dest) = if redo {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
+        if let Some(b) = source.pop() {
+            dest.push(std::mem::replace(&mut self.book, b));
+            self.editors.clear();
+            self.refresh()
+        }
+    }
+    pub fn event(&mut self, mut msg: V) -> bool {
+        let key = msg["key"].as_str().unwrap_or("").to_string();
+        let index = self
+            .book
+            .cells
+            .iter()
+            .position(|c| c.key == key && c.kind() == "code");
+        let mut changed = false;
+        match msg["event"].as_str().unwrap_or("") {
+            "starting" => self.state = "Starting".into(),
+            "ready" => {
+                self.pid = msg["pid"].as_u64().unwrap_or(0);
+                self.state = "Idle".into();
+            }
+            "busy" => {
+                self.running = key;
+                self.state = "Busy".into();
+                self.pending_clear = false;
+                for targets in self.displays.values_mut() {
+                    targets.retain(|(k, _)| k != &self.running)
+                }
+                if let Some(i) = index {
+                    self.book.cells[i].clear();
+                    changed = true
+                }
+            }
+            "output" => {
+                let o = msg["output"].take();
+                let display = o["transient"]["display_id"].as_str().map(str::to_owned);
+                if o["output_type"] == "update_display_data" {
+                    if let Some(targets) = display.and_then(|id| self.displays.get(&id)) {
+                        for (k, j) in targets {
+                            if let Some(c) = self.book.cells.iter_mut().find(|c| &c.key == k)
+                                && c.outputs().get(*j).is_some()
+                            {
+                                let out = &mut c.edit()["outputs"][*j];
+                                out["data"] = o["data"].clone();
+                                out["metadata"] = o["metadata"].clone();
+                                changed = true
+                            }
+                        }
+                    }
+                } else if let Some(i) = index {
+                    let cell = &mut self.book.cells[i];
+                    if o["output_type"] == "clear_output" {
+                        self.pending_clear = o["wait"] == true;
+                        if !self.pending_clear {
+                            cell.clear()
+                        }
+                    } else {
+                        if self.pending_clear {
+                            cell.clear();
+                            self.pending_clear = false
+                        }
+                        if let Some(id) = display {
+                            self.displays
+                                .entry(id)
+                                .or_default()
+                                .push((key, cell.outputs().len()))
+                        }
+                        cell.output(o)
+                    }
+                    changed = true
+                }
+            }
+            "done" => {
+                self.state = "Idle".into();
+                self.running.clear();
+                self.prompt = None;
+                if let Some(i) = index {
+                    let t = msg["seconds"].as_f64().unwrap_or_default();
+                    self.book.cells[i].edit()["execution_count"] = msg["count"].take();
+                    self.times.insert(key.clone(), t);
+                    self.stale.remove(&key);
+                    self.history.insert(
+                        0,
+                        format!(
+                            "Cell {}   {}   {:.2}s",
+                            i + 1,
+                            msg["status"].as_str().unwrap_or_default(),
+                            t
+                        ),
+                    );
+                    self.history.truncate(100);
+                    changed = true
+                }
+            }
+            "prompt" => self.prompt = Some(msg["prompt"].as_str().unwrap_or("Input").into()),
+            "reset" | "crash" => {
+                self.pid = 0;
+                self.state = "Offline".into();
+                self.running.clear();
+                self.prompt = None;
+                self.displays.clear();
+                self.lens = Lens {
+                    zoom: 1.,
+                    speed: 2,
+                    ..Default::default()
+                };
+            }
+            "warning" => {
+                self.running.clear();
+                self.state = "Idle".into()
+            }
+            "lens" => {
+                let data = &mut msg["data"];
+                let lens = &mut self.lens;
+                if let V::Array(a) = data["variables"].take() {
+                    lens.vars = a
+                }
+                if data["object"].is_object() {
+                    lens.object = data["object"].take();
+                    lens.page = 0;
+                    lens.selected = None
+                }
+                if let V::Array(a) = data["trace"].take() {
+                    lens.previous = std::mem::replace(&mut lens.trace, a);
+                    lens.step = 0;
+                    lens.page = 1;
+                    lens.playing = false;
+                    lens.notice = data["notice"].as_str().unwrap_or_default().into();
+                    if let Some(v) = data["loss"]["values"][0].as_f64() {
+                        lens.losses.push(v);
+                        if lens.losses.len() > 1024 {
+                            lens.losses.remove(0);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        if changed {
+            self.list.remeasure()
+        }
+        changed
+    }
+}

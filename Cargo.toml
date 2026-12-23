@@ -28,3 +28,6 @@ debug = 0
 [profile.release]
 opt-level = 2
 strip = "debuginfo"
+
+[features]
+ui-smoke = []

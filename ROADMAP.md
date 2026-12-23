@@ -3,7 +3,7 @@
 Track individual acceptance checks in PROGRESS.md. A phase stays open while work remains.
 
 - [x] 0. Verify locked GPUI/editor compatibility, kernel messaging and dispatch tracing on Arch.
-- [ ] 1. Build native window, tabs, sidebar, inspector, command palette and TOML settings.
+- [x] 1. Build native window, tabs, sidebar, inspector, command palette and TOML settings.
 - [ ] 2. Preserve nbformat 4 fields, atomic saves, recovery, history, virtual cells and section folding.
 - [ ] 3. Isolate per-tab kernels, route correlated messages, support input, interruption, restart and MIME output.
 - [ ] 4. Integrate syntax, Markdown, math, outline, minimap, notebook language intelligence and Ruff.
