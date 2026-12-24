@@ -7,6 +7,7 @@ if [[ ! -x "$envdir/bin/python" ]]; then
     uv venv --python "${AXON_PYTHON_VERSION:-3.13}" "$envdir"
 fi
 uv pip install --python "$envdir/bin/python" -r python/pyproject.toml --extra test
+uv pip install --python "$envdir/bin/python" --no-deps --group python/pyproject.toml:pyrefly
 if [[ "${AXON_TORCH:-cpu}" == cpu ]]; then
     uv pip install --python "$envdir/bin/python" 'torch>=2.5' --index-url https://download.pytorch.org/whl/cpu
 fi

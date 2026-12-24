@@ -23,7 +23,7 @@ The other entry points are `cargo run --release`, `./scripts/dev.sh`, `./scripts
 
 Use a current Rust toolchain with Cargo, rustfmt and Clippy, plus uv. The native build needs a C/C++ toolchain, pkg-config, Clang, fontconfig, libxcb, libxkbcommon with X11 support, Wayland and OpenSSL. Install a Vulkan loader and GPU driver. The expected Arch package names include `base-devel rust clang pkgconf uv fontconfig libxcb libxkbcommon-x11 wayland openssl vulkan-icd-loader`. Radeon users normally use `vulkan-radeon`. AXON embeds JetBrains Mono 2.304 with its SIL Open Font License. System fonts supply the interface and missing glyphs. Check [Zed GPUI](https://gpui.rs/) and the [GPUI Kit repository](https://github.com/longbridge/gpui-kit) if your distribution differs.
 
-The tested interpreter is CPython 3.13. The bridge uses jupyter_client and the selected interpreter needs ipykernel. Setup includes NumPy, Matplotlib, Seaborn, SciPy and pandas. Add PyTorch to a project interpreter when needed. The setup script chooses Python 3.13 via uv. Set `AXON_PYTHON_VERSION` before first setup to request a different supported interpreter. Development dependencies live under `.venv`. No activation is required.
+The tested interpreter is CPython 3.13. The bridge uses jupyter_client and the selected interpreter needs ipykernel. Setup includes Pyrefly with PyTorch and NumPy shape stubs, NumPy, Matplotlib, Seaborn, SciPy and pandas. Add PyTorch to a project interpreter when needed. The setup script chooses Python 3.13 via uv. Set `AXON_PYTHON_VERSION` before first setup to request a different supported interpreter. Development dependencies live under `.venv`. No activation is required.
 
 ### Install or use the binary bundle
 
@@ -81,6 +81,7 @@ Open Python modules and UTF-8 text files up to 8 MiB beside notebooks. The works
 | Execute, advance, insert below and advance | Ctrl+Enter, Shift+Enter, Alt+Enter |
 | Inspect, visualize | Ctrl+I, Ctrl+Shift+V |
 | Find a matching cell, replace all across cells | Ctrl+F, Ctrl+H |
+| Show inferred type and shape | Hover or Ctrl+K then Ctrl+I |
 | Complete, documentation, definition, format | Ctrl+Space, Shift+F1, F12, Ctrl+Shift+I |
 | Toggle cell comments, undo, redo | Ctrl+/, Ctrl+Z, Ctrl+Shift+Z |
 | Edit, command mode | Enter, Escape |
@@ -88,11 +89,19 @@ Open Python modules and UTF-8 text files up to 8 MiB beside notebooks. The works
 | Insert above or below, delete, undo cell operation | A / B, D D, Z |
 | Markdown or code in command mode | M / Y |
 
-Click in code to type. Newly inserted cells take keyboard focus. Select a cell and press **Enter** to edit, or double-click a Markdown preview. The **Edit** button also opens Markdown source. Use **Preview**, **Esc** or **Ctrl+Enter** to render Markdown. **Shift+Enter** renders and advances. These Markdown shortcuts do not execute adjacent Python cells.
+Click in code to type. Use **+ Code** or **Markdown** under the last cell to append a cell, or use the **+** in the selected cell's header to insert below it. Newly inserted cells take keyboard focus. Select a cell and press **Enter** to edit, or double-click a Markdown preview. The **Edit** button also opens Markdown source. Use **Preview**, **Esc** or **Ctrl+Enter** to render Markdown. **Shift+Enter** renders and advances. These Markdown shortcuts do not execute adjacent Python cells.
 
 Markdown opens in preview mode alongside saved outputs. AXON prepares nearby previews on open and reuses parsed cells while scrolling. New equations render in the background using the bridge's Matplotlib, independently of the notebook kernel. Aligned equations, basic matrices and boxed formulas are supported. Unsupported formulas fall back to source. Delete `equations-v1.json` under the AXON settings directory while AXON is closed to clear the local equation image cache, which is limited to 4 MiB. Rendering leaves notebook JSON unchanged.
 
 Drag a cell's empty header area to reorder. The command palette also exposes split, merge, duplicate, raw cells, folding, diagnostics, run ranges, script export, stripped copies, recent files, recovery, and Zen mode. Use a unique filename for Save As and exports. Existing destinations are protected.
+
+### Python suggestions and types
+
+AXON uses a local Pyrefly language server in Python files and code cells. Type two letters, enter a dot after a name, or press **Ctrl+Space** to open suggestions at the caret. Use **↑** and **↓** to select, **Enter** or **Tab** to accept, and **Esc** to dismiss. The menu displays symbols and their kinds. It sends no code to an AI service.
+
+Hover a name or press **Ctrl+K** then **Ctrl+I** to see its inferred type. For example, put `import torch` and `features = torch.randn(32, 128)` in one cell and `logits = features @ torch.randn(128, 10)` in the next. Hovering `logits` shows `torch.Tensor[[32, 10]]` without executing either cell. [Pyrefly shape stubs](https://pyrefly.org/en/docs/tensor-shapes-setup/) cover supported PyTorch and NumPy operations. Unknown dimensions and unsupported operations may produce incomplete types. Inspect a running kernel for actual values.
+
+Pyrefly reads code in notebook order through the target cell. It can see unsaved source, local modules and packages in the selected environment. Out-of-order kernel state, magics and dynamic imports can differ from this static view. AXON installs its own analysis tools separately from project environments. Rerun `./scripts/setup.sh` when upgrading an older checkout.
 
 ### Appearance
 

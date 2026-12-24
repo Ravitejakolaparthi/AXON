@@ -1,6 +1,10 @@
 use super::*;
-use std::io::Write;
+use component::input::{CompletionProvider, HoverProvider, Rope, RopeExt};
+use lsp_types::{CompletionContext, CompletionResponse, CompletionTriggerKind};
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
+
 fn analyze(input: V) -> anyhow::Result<V> {
     let mut child = Command::new(kernel::bridge_python())
         .args(["-I", "-c", include_str!("../python/language.py")])
@@ -73,14 +77,6 @@ impl Axon {
                             )
                         } else if let Some(i) = v["index"].as_u64() {
                             s.current().jump(i as usize)
-                        } else if let Some(options) = v["options"].as_array() {
-                            s.suggestions = options
-                                .iter()
-                                .filter_map(|o| o.as_str().map(str::to_string))
-                                .collect();
-                            if s.suggestions.is_empty() {
-                                s.message = "No completions".into()
-                            }
                         } else if let Some(issues) = v["issues"].as_array() {
                             s.issues = issues.clone();
                             s.side = 5;
@@ -95,5 +91,308 @@ impl Axon {
             });
         })
         .detach()
+    }
+}
+
+// One lazy, serialized Pyrefly worker per window. Keep the parser warm across
+// cells and skip requests canceled while an earlier import was being indexed.
+type Items = Vec<lsp_types::CompletionItem>;
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Answer {
+    Suggestions { items: Items },
+    Type { hover: String },
+    Error { info: String },
+}
+type Request = (Snapshot, async_channel::Sender<anyhow::Result<Answer>>);
+
+struct Snapshot {
+    cells: Vec<Cell>,
+    directory: PathBuf,
+    root: PathBuf,
+    python: String,
+    pos: lsp_types::Position,
+    action: &'static str,
+}
+
+impl Snapshot {
+    fn capture(s: &Axon, index: usize, pos: lsp_types::Position, action: &'static str) -> Self {
+        let t = s.tab();
+        Self {
+            cells: t.book.cells[..=index].to_vec(),
+            action,
+            directory: t
+                .path
+                .as_deref()
+                .and_then(Path::parent)
+                .unwrap_or(&s.dir)
+                .to_owned(),
+            root: s.dir.clone(),
+            python: t.python.clone(),
+            pos,
+        }
+    }
+
+    // Copy only shared cell handles on the UI thread. Extract the source and
+    // serialize it on the worker, without ever sending saved outputs to Pyrefly.
+    fn input(self) -> V {
+        let cells: Vec<_> = self
+            .cells
+            .iter()
+            .filter(|c| c.kind() == "code")
+            .map(Cell::source)
+            .collect();
+        json!({
+            "action": self.action, "cells": cells,
+            "line": self.pos.line, "col": self.pos.character,
+            "root": self.root, "directory": self.directory, "python": self.python
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct Pyrefly(std::sync::OnceLock<mpsc::Sender<Request>>);
+
+impl Pyrefly {
+    fn request(&self, input: Snapshot) -> async_channel::Receiver<anyhow::Result<Answer>> {
+        let queue = self.0.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<Request>();
+            std::thread::spawn(move || {
+                let mut process = None;
+                for (input, reply) in rx {
+                    if reply.is_closed() {
+                        continue;
+                    }
+                    let result = query(&mut process, input.input());
+                    if result.is_err() {
+                        stop(&mut process);
+                    }
+                    let _ = reply.try_send(result);
+                }
+                stop(&mut process);
+            });
+            tx
+        });
+        let (reply, rx) = async_channel::bounded(1);
+        let _ = queue.send((input, reply));
+        rx
+    }
+}
+
+fn stop(process: &mut Option<std::process::Child>) {
+    if let Some(mut child) = process.take() {
+        drop(child.stdin.take());
+        let _ = child.wait();
+    }
+}
+
+fn query(process: &mut Option<std::process::Child>, input: V) -> anyhow::Result<Answer> {
+    if process.is_none() {
+        *process = Some(
+            Command::new(kernel::bridge_python())
+                .args([
+                    "-I",
+                    "-u",
+                    "-c",
+                    include_str!("../python/pyrefly_server.py"),
+                ])
+                .arg(
+                    std::env::current_exe()?
+                        .parent()
+                        .unwrap()
+                        .join("../lib/axon/pyrefly"),
+                )
+                .env_remove("VIRTUAL_ENV")
+                .env_remove("CONDA_PREFIX")
+                .env_remove("PYTHONPATH")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()?,
+        );
+    }
+    let child = process.as_mut().unwrap();
+    writeln!(child.stdin.as_mut().unwrap(), "{input}")?;
+    let mut line = String::new();
+    BufReader::new(child.stdout.as_mut().unwrap()).read_line(&mut line)?;
+    anyhow::ensure!(
+        !line.is_empty(),
+        "Pyrefly worker stopped. Check the AXON Python environment."
+    );
+    Ok(serde_json::from_str(&line)?)
+}
+
+fn auto_trigger(text: &Rope, offset: usize) -> bool {
+    let mut prev = text.chars_at(offset).reversed();
+    match prev.next() {
+        Some('.') => true,
+        Some(' ') => {
+            let word: Vec<_> = prev
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .take(7)
+                .collect();
+            matches!(
+                word.into_iter().rev().collect::<String>().as_str(),
+                "import" | "from"
+            )
+        }
+        Some(c) if c.is_alphanumeric() || c == '_' => prev.next().is_some_and(|p| {
+            p == '.' || p == '_' || p.is_alphabetic() || (p.is_numeric() && !c.is_numeric())
+        }),
+        _ => false,
+    }
+}
+
+pub struct PythonProvider {
+    pub owner: WeakEntity<Axon>,
+    pub tab: usize,
+    pub key: String,
+}
+impl CompletionProvider for PythonProvider {
+    fn is_completion_trigger(&self, _: usize, text: &str, _: &mut App) -> bool {
+        text.chars().count() == 1
+            && text.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | ' '))
+    }
+
+    fn completions(
+        &self,
+        text: &Rope,
+        offset: usize,
+        trigger: CompletionContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<anyhow::Result<CompletionResponse>> {
+        let manual = trigger.trigger_kind == CompletionTriggerKind::INVOKED;
+        if !manual && !auto_trigger(text, offset) {
+            return Task::ready(Ok(CompletionResponse::Array(vec![])));
+        }
+        let pos = text.offset_to_position(offset);
+        let owner = self.owner.clone();
+        let (tab, key) = (self.tab, self.key.clone());
+        cx.spawn(async move |cx| {
+            if !manual {
+                cx.background_executor()
+                    .timer(Duration::from_millis(110))
+                    .await;
+            }
+            // Read after the editor's Change event has synced the cell, outside
+            // the input handler (which can itself be called from an Axon update).
+            let request = owner.read_with(cx, |s, _| {
+                let t = s.tab();
+                let c = t.book.cells.get(t.current)?;
+                if t.id != tab || c.key != key || c.kind() != "code" {
+                    return None;
+                }
+                Some(
+                    s.pyrefly
+                        .request(Snapshot::capture(s, t.current, pos, "Complete")),
+                )
+            })?;
+            let Some(request) = request else {
+                return Ok(CompletionResponse::Array(vec![]));
+            };
+            let error = match request.recv().await? {
+                Ok(Answer::Suggestions { items }) if !manual || !items.is_empty() => {
+                    return Ok(CompletionResponse::Array(items));
+                }
+                Ok(Answer::Error { info }) => format!("Pyrefly: {info}"),
+                Ok(_) => "No Python suggestions here".to_owned(),
+                Err(e) => format!("Python suggestions: {e}"),
+            };
+            owner.update(cx, |s, cx| {
+                if s.tab().id == tab {
+                    s.message = error;
+                    cx.notify();
+                }
+            })?;
+            Ok(CompletionResponse::Array(vec![]))
+        })
+    }
+}
+
+impl HoverProvider for PythonProvider {
+    fn hover(
+        &self,
+        text: &Rope,
+        offset: usize,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<anyhow::Result<Option<lsp_types::Hover>>> {
+        use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind};
+        let pos = text.offset_to_position(offset);
+        let owner = self.owner.clone();
+        let (tab, key) = (self.tab, self.key.clone());
+        cx.spawn(async move |cx| {
+            let request = owner.read_with(cx, |s, _| {
+                let t = s.tab();
+                if t.id != tab || s.dialog.is_some() || s.prefs.is_some() {
+                    return None;
+                }
+                // The pointer may be over a different cell than the caret.
+                let i = t
+                    .book
+                    .cells
+                    .iter()
+                    .position(|c| c.key == key && c.kind() == "code")?;
+                Some(s.pyrefly.request(Snapshot::capture(s, i, pos, "Hover")))
+            })?;
+            let Some(request) = request else {
+                return Ok(None);
+            };
+            let hover = match request.recv().await? {
+                Ok(Answer::Type { hover }) if !hover.is_empty() => hover,
+                Ok(Answer::Error { info }) => {
+                    owner.update(cx, |s, cx| {
+                        s.message = format!("Pyrefly: {info}");
+                        cx.notify();
+                    })?;
+                    return Ok(None);
+                }
+                _ => return Ok(None),
+            };
+            Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: format!("```python\n{}\n```", hover.replace('`', "'")),
+                }),
+                range: None,
+            }))
+        })
+    }
+}
+
+impl Axon {
+    pub fn completion_open(&self, w: &Window, cx: &App) -> bool {
+        let t = self.tab();
+        t.book
+            .cells
+            .get(t.current)
+            .and_then(|c| t.editors.get(&c.key))
+            .is_some_and(|editor| {
+                editor.focus_handle(cx).is_focused(w)
+                    && editor.read(cx).completion_menu_state().open
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Rope, auto_trigger};
+
+    #[test]
+    fn completion_triggers_follow_python_prefixes() {
+        for text in [
+            "np.",
+            "torch.r",
+            "pri",
+            "import ",
+            "from ",
+            "from foo import ",
+            "βδ",
+        ] {
+            assert!(auto_trigger(&Rope::from(text), text.len()), "{text}");
+        }
+        for text in ["a", "x = ", "foo ", "10", "to_import ", "1 + x"] {
+            assert!(!auto_trigger(&Rope::from(text), text.len()), "{text}");
+        }
     }
 }

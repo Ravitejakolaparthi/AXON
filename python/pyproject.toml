@@ -8,3 +8,13 @@ test = ["pytest>=8", "psutil", "ty>=0.0.1"]
 lens = ["torch>=2.5"]
 [tool.ruff.lint]
 select = ["E4","E7","E9","F","I"]
+
+# Install as a standalone tooling group with --no-deps. Shape stubs only
+# read types and should never bring a second runtime (or CUDA) into AXON.
+[dependency-groups]
+pyrefly = [
+    "pyrefly==1.5.3",
+    "pyrefly-shape-extensions==1.5.3",
+    "pyrefly-torch-stubs==1.5.3",
+    "pyrefly-numpy-stubs==1.5.3",
+]

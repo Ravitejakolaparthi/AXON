@@ -60,3 +60,100 @@ def test_math():
     images = tool("math_render", items)
     assert set(images) == set(items)
     assert all(v.startswith("iVBOR") for v in images.values())
+
+
+def test_notebook_completion_worker(tmp_path):
+    # Supply only static project / environment sources. Neither the interpreter
+    # nor any analyzed code may run while completing an identifier.
+    marker = tmp_path / "executed"
+    trap = f"open({str(marker)!r}, 'w').close()"
+    python = tmp_path / ".venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    python.chmod(0o755)
+    site = python.parent.parent / "lib/python3.13/site-packages"
+    site.mkdir(parents=True)
+    (site / "sample_ml.py").write_text(f"{trap}\ndef predict_batch(x): pass\n")
+    (tmp_path / "training.py").write_text(f"{trap}\nloss_history = []\n")
+
+    with subprocess.Popen(
+        [sys.executable, "-I", str(root / "python/pyrefly_server.py")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as proc:
+
+        def query(current, col=None):
+            lines = current.split("\n")
+            request = {
+                "action": "Complete",
+                "cells": [
+                    trap,
+                    "import training\nimport sample_ml as ml\nvalues = []",
+                    current,
+                ],
+                "line": len(lines) - 1,
+                "col": len(lines[-1]) if col is None else col,
+                "root": str(tmp_path),
+                "python": str(python),
+            }
+            proc.stdin.write(json.dumps(request) + "\n")
+            proc.stdin.flush()
+            result = json.loads(proc.stdout.readline())
+            return {item["label"]: item for item in result["items"]}
+
+        assert "values" in query("valu")
+        assert "append" in query("values.")
+        assert "predict_batch" in query("ml.pred")
+        assert "loss_history" in query("training.los")
+        assert "sample_ml" in query("import sample_")
+        assert "print" in query("pri")
+        edit = query("x = 1\n'🔥'; values.apx", 14)["append"]["textEdit"]
+        assert edit == {
+            "newText": "append",
+            "range": {
+                "start": {"line": 1, "character": 12},
+                "end": {"line": 1, "character": 15},
+            },
+        }
+        assert not query("# pri")
+        assert not query('text = "pri')
+        assert not marker.exists()
+
+
+def test_pyrefly_inference_across_cells(tmp_path):
+    def request(current, col, action="Hover"):
+        return json.dumps(
+            {
+                "action": action,
+                "root": str(tmp_path),
+                "python": sys.executable,
+                "cells": [
+                    "import torch\nimport numpy as np",
+                    "features = torch.randn(32, 128)\nweights = torch.randn(128, 10)",
+                    current,
+                ],
+                "line": 0,
+                "col": col,
+            }
+        )
+
+    requests = [
+        request("logits = features @ weights", 1),
+        request("batch = np.zeros((4, 8))", 1),
+        request("scores = [0.1, 0.2]", 2),
+        request("torch.nn.Lin", 12, "Complete"),
+        request("logits = features @ torch.ones(128, 64)", 2),
+    ]
+    responses = subprocess.check_output(
+        [sys.executable, "-I", str(root / "python/pyrefly_server.py")],
+        text=True,
+        input="\n".join(requests) + "\n",
+        timeout=30,
+    )
+    first, array, types, menu, changed = map(json.loads, responses.splitlines())
+    assert "Tensor[[32, 10]]" in first["hover"]
+    assert "ndarray[[4, 8]" in array["hover"]
+    assert "list[float]" in types["hover"]
+    assert "Linear" in {entry["label"] for entry in menu["items"]}
+    assert "Tensor[[32, 64]]" in changed["hover"]

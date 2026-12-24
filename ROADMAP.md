@@ -23,9 +23,11 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [x] Size cells to the editor pane and displayed lines. Check vertical scrolling, wrapping after resize and keyboard navigation in tall cells.
 - [x] Prepare Markdown on open, reuse parsed previews and cache rendered equations. Exercise real pointer events, typing, undo and preview with notebook copies.
 - [x] Add native Markdown, equations, a minimap, Tree-sitter, Ruff and notebook-wide Jedi requests.
+- [x] Fix the notebook footer buttons and verify insertion and focus with native pointer events.
+- [x] Connect Pyrefly to the caret menu and hover popover, with cross-cell type inference and PyTorch and NumPy tensor shapes.
 - [ ] Exercise concurrent saves and simulated power loss. Add recovery diffing and file reload.
 - [ ] Handle multiple headings in a single cell, recursive directory expansion, optimized rich tables, widgets, broad SVG and more math syntax.
-- [ ] Add continuously updated LSP diagnostics, hover, typed completion filtering, multi-cursor workflows, richer search and full syntax-coloured minimap tokens.
+- [ ] Add live Pyrefly diagnostics, signature help, auto-import edits, multi-cursor workflows, richer search and full syntax-coloured minimap tokens.
 
 ## 5–8 · Neural Lens
 

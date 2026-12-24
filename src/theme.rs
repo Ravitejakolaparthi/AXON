@@ -190,6 +190,12 @@ pub fn apply(cfg: &Settings, cx: &mut App) {
     t.colors.background = rgb(p.side).into();
     t.colors.muted_foreground = rgb(p.sub).into();
     t.colors.input = rgb(p.border).into();
+    t.colors.popover = rgb(p.raised).into();
+    t.colors.popover_foreground = rgb(p.text).into();
+    t.colors.accent = rgb(p.selected).into();
+    t.tokens.accent = t.colors.accent.into();
+    t.colors.accent_foreground = rgb(p.text).into();
+    t.colors.blue = rgb(p.blue).into();
     t.colors.caret = rgb(p.accent).into();
     t.colors.selection = rgb(p.selected).into();
     let h = Arc::make_mut(&mut t.highlight_theme);

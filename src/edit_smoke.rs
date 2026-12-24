@@ -4,6 +4,9 @@ use gpui_kit::InputEvent as _;
 fn click(view: &Entity<Axon>, w: &mut Window, cx: &mut App, cell: usize, count: usize) {
     let bounds = view.read(cx).tab().list.bounds_for_item(cell).unwrap();
     let position = point(bounds.center().x, bounds.top() + px(69.));
+    click_at(position, count, w, cx);
+}
+fn click_at(position: Point<Pixels>, count: usize, w: &mut Window, cx: &mut App) {
     w.dispatch_event(
         MouseMoveEvent {
             position,
@@ -42,6 +45,77 @@ async fn key(k: &'static str, cx: &mut AsyncWindowContext) {
         .timer(Duration::from_millis(155))
         .await;
 }
+async fn wait_menu(view: &Entity<Axon>, label: &str, cx: &mut AsyncWindowContext) {
+    for _ in 0..100 {
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+        if cx
+            .update(|w, cx| {
+                let s = view.read(cx);
+                let t = s.tab();
+                let e = t.editors[&t.book.cells[t.current].key].read(cx);
+                s.completion_open(w, cx)
+                    && e.completion_menu_state()
+                        .items
+                        .first()
+                        .is_some_and(|m| m.label == label)
+            })
+            .unwrap()
+        {
+            cx.background_executor()
+                .timer(Duration::from_millis(95))
+                .await;
+            return;
+        }
+    }
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        let t = s.tab();
+        panic!(
+            "Missing {label} completion for {:?}: {}",
+            t.book.cells[t.current].source(),
+            s.message
+        );
+    })
+    .unwrap();
+}
+async fn wait_shape(view: &Entity<Axon>, index: usize, shape: &str, cx: &mut AsyncWindowContext) {
+    for _ in 0..100 {
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+        if cx
+            .update(|_, cx| {
+                let t = view.read(cx).tab();
+                t.editors[&t.book.cells[index].key]
+                    .read(cx)
+                    .hover_popover()
+                    .is_some()
+            })
+            .unwrap()
+        {
+            break;
+        }
+    }
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        let t = s.tab();
+        let editor = t.editors[&t.book.cells[index].key].read(cx);
+        let hover = editor
+            .hover_popover()
+            .map(|p| format!("{:?}", p.hover.contents))
+            .unwrap_or_default();
+        assert!(
+            hover.contains(shape),
+            "Pyrefly hover: {hover:?} {}",
+            s.message
+        );
+        assert!(t.tx.is_none());
+    })
+    .unwrap();
+}
+
 pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
     w.spawn(cx, async move |cx| exercise(view, cx).await)
         .detach();
@@ -53,8 +127,11 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     let mut b = Book::default();
     b.cells = vec![
         Cell::new("code", "x = 14"),
-        Cell::new("markdown", "# Training notes\n\n**Loss** and gradients."),
-        Cell::new("code", "y = 23"),
+        Cell::new("markdown", "# Training notes\n\n**Loss** and gradient"),
+        Cell::new(
+            "code",
+            "import torch\nfeatures = torch.randn(32, 128)\nvalues = []",
+        ),
     ];
     fs::write(&path, b.encode(false).unwrap()).unwrap();
     cx.background_executor().timer(delay(550)).await;
@@ -66,7 +143,7 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     })
     .unwrap();
     cx.background_executor().timer(delay(230)).await;
-    key("x", cx).await;
+    key("2", cx).await;
     cx.update(|w, cx| {
         let t = view.read(cx).tab();
         assert!(
@@ -75,7 +152,7 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
                     .focus_handle(cx)
                     .is_focused(w)
         );
-        assert_eq!(t.book.cells[0].source(), "x = 14x");
+        assert_eq!(t.book.cells[0].source(), "x = 142");
         w.on_next_frame(|_, _| eprintln!("EDIT CODE"));
     })
     .unwrap();
@@ -86,8 +163,8 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     }
     cx.background_executor().timer(delay(240)).await;
     key("ctrl-end", cx).await;
-    key("q", cx).await;
-    let expected = "# Training notes\n\n**Loss** and gradients.q";
+    key("s", cx).await;
+    let expected = "# Training notes\n\n**Loss** and gradients";
     cx.update(|w, cx| {
         let t = view.read(cx).tab();
         assert!(
@@ -110,9 +187,114 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     })
     .unwrap();
     let (saved, _) = read_book(&path).unwrap();
-    assert_eq!(saved.cells[0].source(), "x = 14x");
+    assert_eq!(saved.cells[0].source(), "x = 142");
     assert_eq!(saved.cells[1].source(), expected);
-    assert_eq!(saved.cells[2].source(), "y = 23");
+    assert_eq!(
+        saved.cells[2].source(),
+        "import torch\nfeatures = torch.randn(32, 128)\nvalues = []"
+    );
+    // Both footer buttons must work even when another row has focus.
+    for (kind, dx) in [("markdown", 39.), ("code", -56.)] {
+        cx.update(|w, cx| {
+            let bounds = view.read(cx).tab().list.bounds_for_item(2).unwrap();
+            click_at(
+                point(bounds.center().x + px(dx), bounds.bottom() - px(33.)),
+                1,
+                w,
+                cx,
+            );
+        })
+        .unwrap();
+        cx.background_executor().timer(delay(260)).await;
+        cx.update(|w, cx| {
+            let t = view.read(cx).tab();
+            assert_eq!(t.book.cells.len(), 4);
+            assert_eq!(t.current, 3);
+            assert_eq!(t.book.cells[3].kind(), kind);
+            assert!(
+                t.editing
+                    && t.editors[&t.book.cells[3].key]
+                        .focus_handle(cx)
+                        .is_focused(w)
+            );
+        })
+        .unwrap();
+        if kind == "markdown" {
+            key("x", cx).await;
+            key("escape", cx).await;
+            key("ctrl-z", cx).await;
+        }
+    }
+    eprintln!("EDIT FOOTER");
+    for k in ["v", "a", "l", "u"] {
+        key(k, cx).await;
+    }
+    wait_menu(&view, "values", cx).await;
+    key("tab", cx).await;
+    cx.update(|_, cx| assert_eq!(view.read(cx).tab().book.cells[3].source(), "values"))
+        .unwrap();
+    key(".", cx).await;
+    wait_menu(&view, "append", cx).await;
+    eprintln!("EDIT SUGGESTIONS");
+    cx.background_executor().timer(delay(900)).await;
+    key("escape", cx).await;
+    cx.update(|w, cx| {
+        let s = view.read(cx);
+        assert!(s.tab().editing && !s.completion_open(w, cx));
+    })
+    .unwrap();
+    key("ctrl-space", cx).await;
+    wait_menu(&view, "append", cx).await;
+    key("down", cx).await;
+    key("enter", cx).await;
+    cx.update(|_, cx| {
+        let t = view.read(cx).tab();
+        assert_eq!(t.book.cells[3].source(), "values.clear");
+        assert!(t.tx.is_none());
+    })
+    .unwrap();
+    cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            let editor = s.editor(w, cx).unwrap();
+            editor.update(cx, |e, cx| {
+                e.replace_all("logits = features @ torch.randn(128, 10)", w, cx);
+            });
+        })
+    })
+    .unwrap();
+    key("ctrl-home", cx).await;
+    key("right", cx).await;
+    key("ctrl-k", cx).await;
+    key("ctrl-i", cx).await;
+    wait_shape(&view, 3, "Tensor[[32, 10]]", cx).await;
+    eprintln!("EDIT SHAPE");
+    cx.background_executor().timer(delay(950)).await;
+    // Hover the input in the previous cell without changing focus.
+    cx.update(|w, cx| {
+        let bounds = view.read(cx).tab().list.bounds_for_item(2).unwrap();
+        w.dispatch_event(
+            MouseMoveEvent {
+                position: point(bounds.left() + px(97.), bounds.top() + px(86.)),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    wait_shape(&view, 2, "Tensor[[32, 128]]", cx).await;
+    cx.update(|_, cx| assert_eq!(view.read(cx).tab().current, 3))
+        .unwrap();
+    eprintln!("EDIT POINTER TYPE");
+    key("escape", cx).await;
+    key("ctrl-z", cx).await;
+    cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            s.current().jump(1);
+            s.action("Command mode", w, cx);
+        })
+    })
+    .unwrap();
     eprintln!("EDIT PREVIEW");
     cx.background_executor().timer(delay(1100)).await;
     key("enter", cx).await;

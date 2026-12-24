@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0 · eighth local build
+
+- Fixed Code and Markdown insertion below the final cell. Both buttons focus the new cell immediately.
+- Added a native Pyrefly completion menu for Python files and notebooks. Hover or use Ctrl+K then Ctrl+I for inferred types and supported PyTorch and NumPy shapes.
+- Setup installs pinned language tools in AXON's private environment. The Arch package includes a private copy.
+
 ## 0.1.0 · seventh local build
 
 - Added Ayu Dark for the workspace, editor and terminal. New profiles and profiles without a saved theme now use Ayu Dark. Existing theme selections and custom syntax colors are preserved.

@@ -1,0 +1,298 @@
+"""Persistent Pyrefly LSP session for one AXON window. No notebook execution."""
+
+import io
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import sysconfig
+import tempfile
+import tokenize
+from pathlib import Path
+
+# Arch bundles private tools beside the app. Other installations use the
+# bridge venv so the selected kernel never needs to have Pyrefly installed.
+TOOLS = (
+    Path(sys.argv[1]) if len(sys.argv) > 1 else Path(sys.prefix) / "lib/axon/pyrefly"
+)
+BUNDLED = (TOOLS / "bin/pyrefly").is_file()
+PYREFLY = (
+    TOOLS / "bin/pyrefly" if BUNDLED else Path(sys.executable).with_name("pyrefly")
+)
+STUBS = TOOLS if BUNDLED else Path(sysconfig.get_path("purelib"))
+
+KINDS = {
+    2: "method",
+    3: "function",
+    5: "field",
+    6: "variable",
+    7: "class",
+    9: "module",
+    10: "property",
+    14: "keyword",
+    21: "constant",
+    22: "struct",
+}
+
+
+def in_literal(source, position):
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(source).readline):
+            if token.start >= position:
+                break
+            if token.type == tokenize.COMMENT and token.end >= position:
+                return True
+            if token.type == tokenize.STRING and token.end > position:
+                return True
+            if token.type == tokenize.ERRORTOKEN and token.string in ("'", '"'):
+                return token.start[0] == position[0]
+    except tokenize.TokenError as exc:
+        return "multi-line string" in exc.args[0]
+    except IndentationError:
+        pass
+    return False
+
+
+def suggestions(result, current, row, col):
+    # Pyrefly relies on the editor to filter the list. GPUI's edit ranges
+    # count Unicode characters within the cell, not UTF-16 units in the module.
+    start = col
+    while start and (current[start - 1].isalnum() or current[start - 1] == "_"):
+        start -= 1
+    end = col
+    while end < len(current) and (current[end].isalnum() or current[end] == "_"):
+        end += 1
+    prefix = current[start:col]
+    matches = []
+    seen = set()
+    for entry in result.get("items", []) if isinstance(result, dict) else result or []:
+        name = entry["label"]
+        if (
+            not name.casefold().startswith(prefix.casefold())
+            or name in seen
+            or name == current[start:end]
+            or entry.get("additionalTextEdits")
+            or not name.rstrip("=").isidentifier()
+        ):
+            continue
+        seen.add(name)
+        matches.append(entry)
+    matches.sort(
+        key=lambda e: (
+            e["label"].startswith("_"),
+            not e["label"].startswith(prefix),
+            e.get("sortText", e["label"]),
+        )
+    )
+    items = []
+    for entry in matches[:150]:
+        name = entry["label"]
+        item = {
+            "label": name,
+            "filterText": prefix,
+            "kind": entry.get("kind"),
+            "detail": KINDS.get(entry.get("kind")),
+            "textEdit": {
+                "range": {
+                    "start": {"line": row, "character": start},
+                    "end": {"line": row, "character": end},
+                },
+                "newText": name,
+            },
+        }
+        items.append(item)
+    return {"items": items}
+
+
+def configure(folder, root, directory, python):
+    # Keep project build hooks and interpreters out of analysis. The virtual
+    # document lives in a private config root and is only sent over stdio.
+    exe = Path(python or sys.executable)
+    sites = []
+    if exe.is_absolute():
+        sites = sorted(
+            p
+            for p in (exe.parent.parent / "lib").glob("python*/site-packages")
+            if p.is_dir()
+        )
+    bridge = Path(sysconfig.get_path("purelib"))
+    if not sites:
+        sites = [bridge]
+    stubs = folder / "stubs"
+    stubs.mkdir()
+    for name in ("torch-shape-stubs", "numpy-shape-stubs", "shape_extensions"):
+        source = STUBS / name
+        if source.is_dir():
+            (stubs / name).symlink_to(source, target_is_directory=True)
+    version = re.fullmatch(r"python(\d+\.\d+)", sites[0].parent.name)
+    config = {
+        "skip-interpreter-query": True,
+        "python-version": version[1]
+        if version
+        else f"{sys.version_info.major}.{sys.version_info.minor}",
+        "site-package-path": [str(stubs), *map(str, sites)],
+        "search-path": list(dict.fromkeys([str(folder), directory, root])),
+        "disable-search-path-heuristics": True,
+    }
+    (folder / "pyrefly.toml").write_text(
+        "".join(
+            f"{key} = {json.dumps(value, ensure_ascii=False)}\n"
+            for key, value in config.items()
+        )
+    )
+
+
+class Server:
+    def __init__(self):
+        self.proc = None
+        self.folder = None
+        self.config = None
+        self.source = None
+        self.serial = 0
+
+    def close(self):
+        if self.proc is not None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+            self.proc = None
+        if self.folder is not None:
+            self.folder.cleanup()
+            self.folder = None
+        self.source = None
+
+    def start(self, config):
+        if self.config == config and self.proc and self.proc.poll() is None:
+            return
+        self.close()
+        self.config = config
+        self.folder = tempfile.TemporaryDirectory(prefix="axon-pyrefly-")
+        folder = Path(self.folder.name)
+        configure(folder, *config)
+        self.uri = (folder / "notebook.py").as_uri()
+        if not PYREFLY.is_file():
+            raise RuntimeError("Pyrefly is missing. Run AXON's setup script.")
+        self.proc = subprocess.Popen(
+            [str(PYREFLY), "lsp", "--indexing-mode", "none", "-j", "2"],
+            cwd=folder,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        self.call(
+            "initialize",
+            {
+                "processId": os.getpid(),
+                "rootUri": folder.as_uri(),
+                "workspaceFolders": [{"uri": folder.as_uri(), "name": "AXON"}],
+                "capabilities": {
+                    "textDocument": {
+                        "hover": {"contentFormat": ["markdown"]},
+                        "completion": {"completionItem": {"snippetSupport": False}},
+                    }
+                },
+            },
+        )
+        self.send(method="initialized", params={})
+
+    def send(self, **fields):
+        data = json.dumps({"jsonrpc": "2.0", **fields}, ensure_ascii=False).encode()
+        assert self.proc and self.proc.stdin
+        self.proc.stdin.write(f"Content-Length: {len(data)}\r\n\r\n".encode() + data)
+        self.proc.stdin.flush()
+
+    def call(self, method, params):
+        self.serial += 1
+        self.send(id=self.serial, method=method, params=params)
+        assert self.proc and self.proc.stdout
+        reader = self.proc.stdout
+        while True:
+            length = None
+            while True:
+                line = reader.readline()
+                if not line:
+                    raise RuntimeError("Pyrefly stopped unexpectedly")
+                if not line.strip():
+                    break
+                if line.lower().startswith(b"content-length:"):
+                    length = int(line.split(b":", 1)[1])
+            if length is None:
+                raise RuntimeError("Invalid Pyrefly response")
+            message = json.loads(reader.read(length))
+            if "method" in message:
+                if "id" in message:
+                    self.send(id=message["id"], result=None)
+                continue
+            if message.get("id") == self.serial:
+                if "error" in message:
+                    raise RuntimeError(message["error"]["message"])
+                return message["result"]
+
+    def analyze(self, q):
+        cells = q["cells"]
+        row, col = q["line"], q["col"]
+        current = cells[-1].split("\n")[row]
+        hover = q["action"] == "Hover"
+        if not hover and in_literal(cells[-1], (row + 1, col)):
+            return {"items": []}
+        self.start((q["root"], q.get("directory", q["root"]), q["python"]))
+        source = "\n\n".join(cells)
+        if self.source != source:
+            doc = {"uri": self.uri, "version": self.serial}
+            if self.source is None:
+                self.send(
+                    method="textDocument/didOpen",
+                    params={
+                        "textDocument": {**doc, "languageId": "python", "text": source}
+                    },
+                )
+            else:
+                self.send(
+                    method="textDocument/didChange",
+                    params={"textDocument": doc, "contentChanges": [{"text": source}]},
+                )
+            self.source = source
+        position = {
+            "line": row + sum(c.count("\n") + 2 for c in cells[:-1]),
+            "character": len(current[:col].encode("utf-16-le")) // 2,
+        }
+        method = "textDocument/hover" if hover else "textDocument/completion"
+        result = self.call(
+            method, {"textDocument": {"uri": self.uri}, "position": position}
+        )
+        if not hover:
+            return suggestions(result, current, row, col)
+        # Only show Pyrefly's type signature, without virtual file links.
+        value = result["contents"]["value"] if result else ""
+        return {
+            "hover": value.split("```", 2)[1].removeprefix("python\n").strip()
+            if value.startswith("```")
+            else value.split("\n")[0]
+        }
+
+
+def timed_out(*_):
+    raise TimeoutError("Pyrefly timed out")
+
+
+if __name__ == "__main__":
+    server = Server()
+    signal.signal(signal.SIGALRM, timed_out)
+    try:
+        for request in sys.stdin:
+            signal.alarm(15)
+            try:
+                answer = server.analyze(json.loads(request))
+            except Exception as exc:
+                server.close()
+                answer = {"info": str(exc)}
+            finally:
+                signal.alarm(0)
+            print(json.dumps(answer), flush=True)
+    finally:
+        server.close()

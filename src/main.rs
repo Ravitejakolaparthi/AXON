@@ -71,7 +71,7 @@ struct Axon {
     find: String,
     envs: environments::Manager,
     rss: String,
-    suggestions: Vec<String>,
+    pyrefly: language::Pyrefly,
     issues: Vec<V>,
 }
 fn scan(dir: &Path) -> Vec<PathBuf> {
@@ -152,7 +152,7 @@ impl Axon {
             find: String::new(),
             envs: Default::default(),
             rss: String::new(),
-            suggestions: vec![],
+            pyrefly: Default::default(),
             issues: vec![],
         };
         for path in paths {

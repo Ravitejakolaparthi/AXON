@@ -75,12 +75,6 @@ def analyze(q):
     script = jedi.Script(src)
     line = starts[which] + q["line"]
     col = q["col"]
-    if action == "Complete":
-        return {
-            "options": [c.complete for c in script.complete(line, col) if c.complete][
-                :100
-            ]
-        }
     targets = script.goto(line, col)
     if (
         action == "Definition"

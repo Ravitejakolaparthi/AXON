@@ -105,6 +105,7 @@ pub const COMMANDS: &[&str] = &[
     "Format",
     "Diagnostics",
     "Complete",
+    "Show type",
     "Documentation",
     "Definition",
     "Toggle comment",
@@ -350,14 +351,6 @@ impl Axon {
                 t.refresh();
                 self.dirty(self.active, cx)
             }
-            "Complete" => {
-                if let Some(editor) = self.editor(w, cx) {
-                    editor.update(cx, |e, cx| {
-                        e.focus(w, cx);
-                        e.insert(value, w, cx)
-                    })
-                }
-            }
             "Syntax colors" if d.options.contains(&value) => {
                 self.prompt(
                     &format!("Color · {value}"),
@@ -468,6 +461,7 @@ impl Axon {
             self.message.clear();
             match key.as_str() {
                 "ctrl-o" | "o" => self.action("Open folder", w, cx),
+                "ctrl-i" | "i" => self.action("Show type", w, cx),
                 "ctrl-w" => self.action("Close all tabs", w, cx),
                 "z" => self.action("Zen", w, cx),
                 "r" => self.action("Reveal active file", w, cx),
@@ -612,15 +606,26 @@ impl Axon {
         }
         let code = c.kind() == "code";
         let text = c.source();
+        let owner = cx.weak_entity();
         let e = cx.new(|cx| {
-            EditorState::new(w, cx)
+            let mut state = EditorState::new(w, cx)
                 .language(if code { "python" } else { "plain" })
                 .line_number(code || t.is_text())
                 .folding(code)
                 // Only standalone file tabs need room to scroll past EOF.
                 .scroll_beyond_last_line((!t.is_text()).then_some(0))
                 .soft_wrap(self.settings.wrap || (!code && !t.is_text()))
-                .default_value(text)
+                .default_value(text);
+            if code {
+                let provider = std::rc::Rc::new(language::PythonProvider {
+                    owner,
+                    tab: id,
+                    key: key.clone(),
+                });
+                state.lsp_mut().completion_provider = Some(provider.clone());
+                state.lsp_mut().hover_provider = Some(provider);
+            }
+            state
         });
         // Never evict an editor which has held a user's cursor, selection or undo history.
         let t = self.current();
@@ -652,6 +657,11 @@ impl Axon {
                     t.editing = true
                 }
                 InputEvent::Change => {
+                    // Do not leave the previous edit's suggestions selectable
+                    // while the new query is being analyzed.
+                    if editor.read(cx).completion_menu_state().open {
+                        editor.update(cx, |e, cx| e.dismiss_completion_overlay(cx));
+                    }
                     let text = editor.read(cx).value();
                     if t.book.cells[i].source() == text.as_ref() {
                         return;
@@ -1203,8 +1213,30 @@ impl Axon {
                         .sum::<usize>()
                 )
             }
-            "Format" | "Diagnostics" | "Complete" | "Documentation" | "Definition"
-            | "Run dependents" => self.language(cmd, cx),
+            "Complete" | "Show type" => {
+                if self
+                    .tab()
+                    .book
+                    .cells
+                    .get(i)
+                    .is_some_and(|c| c.kind() == "code")
+                {
+                    if let Some(editor) = self.editor(w, cx) {
+                        editor.update(cx, |e, cx| {
+                            if cmd == "Show type" {
+                                e.show_hover(w, cx);
+                            } else {
+                                e.show_completions(w, cx);
+                            }
+                        });
+                    }
+                } else {
+                    self.message = "Select a code cell for Python suggestions".into();
+                }
+            }
+            "Format" | "Diagnostics" | "Documentation" | "Definition" | "Run dependents" => {
+                self.language(cmd, cx)
+            }
             "Export visualization" | "Export PNG" | "Export graph" => self.export_view(cmd, cx),
             "Add Markdown" | "Insert above" | "Insert below" | "Duplicate" | "Delete"
             | "Move up" | "Move down" | "Paste cells" | "Split" | "Merge" | "Code" | "Markdown"

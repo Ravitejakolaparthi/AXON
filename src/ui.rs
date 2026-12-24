@@ -188,6 +188,20 @@ impl Axon {
             "",
             palette().sub,
         ));
+        let footer = (t.visible.last() == Some(&i)).then(|| {
+            row()
+                .id(("cell-footer", i))
+                .pt_3()
+                .pb_5()
+                .gap_2()
+                .child(btn("Insert below", "plus", "Code", palette().sub))
+                .child(btn(
+                    "Add Markdown",
+                    "text-cursor",
+                    "Markdown",
+                    palette().sub,
+                ))
+        });
         let mut card = col()
             .id(format!("cell-{i}"))
             .on_drop(cx.listener(move |s, drag: &CellDrag, w, cx| {
@@ -335,7 +349,9 @@ impl Axon {
                         }
                     }))
                     .capture_action(cx.listener(|s, _: &component::input::Escape, w, cx| {
-                        s.shortcut("escape", "Command mode", w, cx);
+                        if !s.completion_open(w, cx) {
+                            s.shortcut("escape", "Command mode", w, cx);
+                        }
                     }))
                     .px_2()
                     .on_mouse_down(
@@ -367,34 +383,13 @@ impl Axon {
         if !hide && !c.outputs().is_empty() {
             card = card.child(self.outputs(&c, i, cx))
         }
-        let last = self.tab().visible.last() == Some(&i);
-        let mut row_item = col()
+        let row_item = col()
             .w_full()
             .items_center()
             .px_4()
             .pt(px(if i == 0 { 18. } else { 13. }))
-            .child(card);
-        if last {
-            row_item = row_item.child(
-                row()
-                    .pt_3()
-                    .pb_5()
-                    .gap_2()
-                    .child(
-                        button("Insert below", "plus", "Code", palette().sub, cx).on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |s, _, _, _| s.current().current = i),
-                        ),
-                    )
-                    .child(
-                        button("Add Markdown", "text-cursor", "Markdown", palette().sub, cx)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |s, _, _, _| s.current().current = i),
-                            ),
-                    ),
-            );
-        }
+            .child(card)
+            .children(footer);
         row_item.into_any_element()
     }
     fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
@@ -813,15 +808,6 @@ impl Render for Axon {
             && self.focus.is_focused(w)
         {
             editor.update(cx, |e, cx| e.focus(w, cx));
-        }
-        if !self.suggestions.is_empty()
-            && self.dialog.is_none()
-            && self.prefs.is_none()
-            && !self.envs.open
-            && self.viewer.is_none()
-        {
-            let opts = std::mem::take(&mut self.suggestions);
-            self.prompt("Complete", opts, "", w, cx)
         }
         if self.tab().prompt.is_some()
             && self.dialog.is_none()
@@ -1365,6 +1351,19 @@ impl Render for Axon {
                 }
                 for path in &paths.0 {
                     s.open(path.clone(), cx)
+                }
+            }))
+            .capture_action(cx.listener(|s, _: &component::input::IndentInline, w, cx| {
+                if s.completion_open(w, cx) {
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    w.dispatch_action(
+                        Box::new(component::input::Enter {
+                            secondary: false,
+                            shift: false,
+                        }),
+                        cx,
+                    );
                 }
             }))
             .capture_key_down(cx.listener(Self::key))
