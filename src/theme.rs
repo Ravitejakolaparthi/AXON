@@ -2,11 +2,14 @@
 use super::*;
 use std::{borrow::Cow, cell::Cell};
 
-pub const THEMES: [&str; 3] = ["Tokyo Night", "One Dark Pro", "Nord"];
+pub const AYU_DARK: &str = "Ayu Dark";
+pub const DEFAULT_THEME: &str = AYU_DARK;
+pub const THEMES: [&str; 4] = [AYU_DARK, "Tokyo Night", "One Dark Pro", "Nord"];
 pub const FONT: &str = "JetBrains Mono";
 
 #[derive(Clone, Copy)]
 pub struct Palette {
+    pub name: &'static str,
     pub bg: u32,
     pub side: u32,
     pub paper: u32,
@@ -29,6 +32,7 @@ impl Palette {
     pub fn named(name: &str) -> Self {
         match name {
             "One Dark Pro" => Self {
+                name: "One Dark Pro",
                 bg: 0x191c22,
                 side: 0x21252b,
                 paper: 0x282c34,
@@ -48,6 +52,7 @@ impl Palette {
                 selected: 0x31445b,
             },
             "Nord" => Self {
+                name: "Nord",
                 bg: 0x222732,
                 side: 0x282e3a,
                 paper: 0x2e3440,
@@ -66,7 +71,8 @@ impl Palette {
                 number: 0xd08770,
                 selected: 0x404e65,
             },
-            _ => Self {
+            "Tokyo Night" => Self {
+                name: "Tokyo Night",
                 bg: 0x101119,
                 side: 0x171923,
                 paper: 0x1e2130,
@@ -85,10 +91,32 @@ impl Palette {
                 number: 0xff9e64,
                 selected: 0x2b395a,
             },
+            // Ayu Dark, with the translucent blue selection composited over the editor.
+            // https://github.com/ayu-theme/ayu-colors/blob/master/themes/dark.yaml
+            _ => Self {
+                name: AYU_DARK,
+                bg: 0x0b0e14,
+                side: 0x0d1017,
+                paper: 0x10141c,
+                raised: 0x161a24,
+                border: 0x262c38,
+                text: 0xbfbdb6,
+                sub: 0x8b96aa,
+                blue: 0x59c2ff,
+                green: 0xaad94c,
+                red: 0xf07178,
+                gold: 0xffb454,
+                cyan: 0x95e6cb,
+                purple: 0xd2a6ff,
+                accent: 0xe6b450,
+                comment: 0x738091,
+                number: 0xd2a6ff,
+                selected: 0x192f55,
+            },
         }
     }
 }
-thread_local! {static CURRENT: Cell<Palette> = Cell::new(Palette::named(THEMES[0]));}
+thread_local! {static CURRENT: Cell<Palette> = Cell::new(Palette::named(DEFAULT_THEME));}
 pub fn palette() -> Palette {
     CURRENT.get()
 }
@@ -106,8 +134,9 @@ pub fn install(cx: &App) {
     }
 }
 pub fn tokens(p: Palette) -> [(&'static str, u32); 19] {
+    let ayu = p.name == AYU_DARK;
     [
-        ("keyword", p.purple),
+        ("keyword", if ayu { 0xff8f40 } else { p.purple }),
         ("string", p.green),
         ("string.escape", p.cyan),
         ("comment", p.comment),
@@ -115,30 +144,31 @@ pub fn tokens(p: Palette) -> [(&'static str, u32); 19] {
         ("number", p.number),
         ("boolean", p.number),
         ("constant", p.number),
-        ("operator", p.cyan),
-        ("constructor", p.gold),
-        ("type", p.gold),
-        ("function", p.blue),
+        ("operator", if ayu { 0xf29668 } else { p.cyan }),
+        ("constructor", if ayu { p.blue } else { p.gold }),
+        ("type", if ayu { p.blue } else { p.gold }),
+        ("function", if ayu { p.gold } else { p.blue }),
         ("property", p.red),
-        ("attribute", p.gold),
+        ("attribute", if ayu { 0xe6c08a } else { p.gold }),
         ("variable", p.text),
-        ("variable.special", p.red),
-        ("punctuation", p.sub),
+        ("variable.special", if ayu { 0x39bae6 } else { p.red }),
+        ("punctuation", if ayu { p.text } else { p.sub }),
         ("punctuation.bracket", p.text),
-        ("punctuation.delimiter", p.sub),
+        ("punctuation.delimiter", if ayu { 0x8b8a88 } else { p.sub }),
     ]
 }
 pub fn token_color(cfg: &Settings, token: &str) -> u32 {
+    let scheme = Palette::named(&cfg.theme);
     cfg.syntax
         .get(token)
         .and_then(|s| hex(s))
         .or_else(|| {
-            tokens(palette())
+            tokens(scheme)
                 .into_iter()
                 .find(|(name, _)| *name == token)
                 .map(|(_, c)| c)
         })
-        .unwrap_or(palette().text)
+        .unwrap_or(scheme.text)
 }
 fn hex(s: &str) -> Option<u32> {
     let s = s.trim_start_matches('#');
@@ -238,7 +268,32 @@ impl Axon {
 }
 #[cfg(test)]
 mod tests {
-    use super::{Palette, THEMES, hex};
+    use super::{Palette, Settings, THEMES, hex, token_color};
+
+    #[test]
+    fn ayu_is_default_for_new_and_existing_unset_profiles() {
+        let cfg: Settings = toml::from_str("font_size = 15").unwrap();
+        assert_eq!(Settings::default().theme, "Ayu Dark");
+        assert_eq!(cfg.theme, "Ayu Dark");
+        assert_eq!(token_color(&cfg, "keyword"), 0xff8f40);
+        assert_eq!(token_color(&cfg, "function"), 0xffb454);
+        assert_eq!(token_color(&cfg, "operator"), 0xf29668);
+        assert_eq!(token_color(&cfg, "number"), 0xd2a6ff);
+        for name in THEMES {
+            assert_eq!(Palette::named(name).name, name);
+        }
+    }
+
+    #[test]
+    fn saved_theme_and_token_overrides_still_win() {
+        let mut cfg: Settings = toml::from_str("theme = 'Tokyo Night'").unwrap();
+        assert_eq!(cfg.theme, "Tokyo Night");
+        assert_eq!(token_color(&cfg, "function"), 0x7aa2f7);
+        cfg.theme = "Ayu Dark".into();
+        cfg.syntax.insert("keyword".into(), "#ffaaee".into());
+        assert_eq!(token_color(&cfg, "keyword"), 0xffaaee);
+    }
+
     #[test]
     fn syntax_overrides_are_rgb() {
         assert_eq!(hex("#ffbc6d"), Some(0xffbc6d));

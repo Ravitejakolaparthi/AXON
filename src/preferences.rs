@@ -2,20 +2,12 @@
 use super::*;
 use ui::*;
 
-const BG: u32 = 0x0d1016;
-const NAV: u32 = 0x202227;
-const FIELD: u32 = 0x202329;
-const EDGE: u32 = 0x32353b;
-const FG: u32 = 0xc9cdd5;
-const DIM: u32 = 0x969ca7;
-const BLUE: u32 = 0x50b5fa;
-
 type Page = (&'static str, &'static [(&'static str, usize)], &'static str);
 const PAGES: [Page; 6] = [
     (
         "Appearance",
         &[("Theme", 0), ("Typography", 3), ("Notebook cells", 6)],
-        "color theme colors editor font family size corner corners radius syntax typography tokyo night one dark pro nord",
+        "color theme colors editor font family size corner corners radius syntax typography",
     ),
     (
         "Editor",
@@ -68,7 +60,11 @@ fn pages(query: &str) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter_map(|(index, (name, _, terms))| {
-            let keywords = format!("{} {terms}", name.to_lowercase());
+            let mut keywords = format!("{} {terms}", name.to_lowercase());
+            if index == 0 {
+                keywords.push(' ');
+                keywords.push_str(&theme::THEMES.join(" ").to_lowercase());
+            }
             let hit = query.split_whitespace().all(|word| keywords.contains(word))
                 || index == 5
                     && BINDINGS
@@ -92,25 +88,27 @@ pub struct Preferences {
     filter: Entity<InputState>,
 }
 fn section(name: &'static str) -> Div {
-    label(name, DIM)
+    let p = palette();
+    label(name, p.sub)
         .text_size(px(12.))
         .pt_4()
         .pb_2()
         .flex_none()
         .border_b_1()
-        .border_color(rgb(EDGE))
+        .border_color(rgb(p.border))
 }
 fn setting(name: &'static str, detail: &'static str, control: impl IntoElement) -> Div {
+    let p = palette();
     row()
         .flex_none()
         .min_h(px(73.))
         .py_3()
         .gap_5()
         .border_b_1()
-        .border_color(rgb(0x262931))
+        .border_color(rgb(p.border))
         .child(
-            col().flex_1().gap_1().child(label(name, FG)).child(
-                label(detail, DIM)
+            col().flex_1().gap_1().child(label(name, p.text)).child(
+                label(detail, p.sub)
                     .text_size(px(12.))
                     .line_height(px(19.))
                     .max_w(px(395.)),
@@ -119,63 +117,67 @@ fn setting(name: &'static str, detail: &'static str, control: impl IntoElement) 
         .child(control)
 }
 fn field() -> Div {
+    let p = palette();
     row()
         .gap_2()
         .px_2()
         .h(px(28.))
         .rounded(px(4.))
-        .bg(rgb(FIELD))
+        .bg(rgb(p.raised))
         .border_1()
-        .border_color(rgb(EDGE))
+        .border_color(rgb(p.border))
         .flex_none()
 }
 fn choose(cmd: &'static str, value: &str, cx: &Context<Axon>) -> Stateful<Div> {
+    let p = palette();
     field()
         .id(cmd)
         .cursor_pointer()
-        .hover(|r| r.border_color(rgb(DIM)))
-        .child(label(value.to_owned(), FG).max_w(px(185.)).truncate())
+        .hover(move |r| r.border_color(rgb(p.sub)))
+        .child(label(value.to_owned(), p.text).max_w(px(185.)).truncate())
         .child(
             col()
                 .gap_0()
-                .child(icon("chevron-up", DIM).size(px(10.)))
-                .child(icon("chevron-down", DIM).size(px(10.))),
+                .child(icon("chevron-up", p.sub).size(px(10.)))
+                .child(icon("chevron-down", p.sub).size(px(10.))),
         )
         .on_click(cx.listener(move |s, _, w, cx| s.action(cmd, w, cx)))
 }
 fn toggle(key: &'static str, on: bool, cx: &Context<Axon>) -> Stateful<Div> {
+    let p = palette();
     field()
         .id(key)
         .cursor_pointer()
-        .hover(|r| r.border_color(rgb(DIM)))
+        .hover(move |r| r.border_color(rgb(p.sub)))
         .child(label(
             if on { "On" } else { "Off" },
-            if on { BLUE } else { DIM },
+            if on { p.accent } else { p.sub },
         ))
         .child(
             icon(
                 if on { "check" } else { "minus" },
-                if on { BLUE } else { DIM },
+                if on { p.accent } else { p.sub },
             )
             .size(px(13.)),
         )
         .on_click(cx.listener(move |s, _, w, cx| s.adjust(key, 1, w, cx)))
 }
 fn stepper(key: &'static str, value: String, cx: &Context<Axon>) -> Div {
+    let p = palette();
     let step = |delta: i32| {
         hit(format!("{key}-{delta}"))
             .size(px(25.))
             .p_0()
             .rounded(px(3.))
             .justify_center()
-            .child(icon(if delta < 0 { "minus" } else { "plus" }, DIM).size(px(12.)))
+            .child(icon(if delta < 0 { "minus" } else { "plus" }, p.sub).size(px(12.)))
             .on_click(cx.listener(move |s, _, w, cx| s.adjust(key, delta, w, cx)))
     };
     field()
         .px_0()
         .gap_1()
         .child(step(-1))
-        .child(label(value, FG).min_w(px(48.)).text_center())
+        .child(label(value, p.text).min_w(px(48.)).text_center())
         .child(step(1))
 }
 impl Axon {
@@ -386,6 +388,7 @@ impl Axon {
         cx.notify();
     }
     pub fn preferences(&self, w: &Window, cx: &Context<Self>) -> AnyElement {
+        let p = palette();
         let prefs = self.prefs.as_ref().unwrap();
         let cfg = &self.settings;
         let changed = cfg != &prefs.baseline || prefs.original_mini != self.mini;
@@ -410,9 +413,11 @@ impl Axon {
                     .px_2()
                     .rounded(px(4.))
                     .cursor_pointer()
-                    .text_color(rgb(DIM))
-                    .hover(|r| r.bg(rgb(0x292c31)).text_color(rgb(FG)))
-                    .when(i == prefs.page, |r| r.bg(rgb(0x313338)).text_color(rgb(FG)))
+                    .text_color(rgb(p.sub))
+                    .hover(move |r| r.bg(rgb(p.raised)).text_color(rgb(p.text)))
+                    .when(i == prefs.page, |r| {
+                        r.bg(rgb(p.selected)).text_color(rgb(p.accent))
+                    })
                     .child(
                         icon(
                             if expanded {
@@ -420,7 +425,7 @@ impl Axon {
                             } else {
                                 "chevron-right"
                             },
-                            DIM,
+                            if prefs.page == i { p.accent } else { p.sub },
                         )
                         .size(px(13.)),
                     )
@@ -443,7 +448,7 @@ impl Axon {
                             .pl_8()
                             .rounded(px(4.))
                             .flex_none()
-                            .child(label(group, DIM).text_size(px(12.)))
+                            .child(label(group, p.sub).text_size(px(12.)))
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 let prefs = s.prefs.as_mut().unwrap();
                                 prefs.page = i;
@@ -465,24 +470,24 @@ impl Axon {
             .h_full()
             .w(px(if compact { 180. } else { 226. }))
             .flex_none()
-            .bg(rgb(NAV))
+            .bg(rgb(p.side))
             .border_r_1()
-            .border_color(rgb(0x41434a))
+            .border_color(rgb(p.border))
             .p(px(10.))
             .gap_3()
             .child(
                 row()
-                    .bg(rgb(BG))
+                    .bg(rgb(p.bg))
                     .rounded(px(4.))
                     .border_1()
-                    .border_color(rgb(0x44464d))
+                    .border_color(rgb(p.border))
                     .h(px(29.))
                     .flex_none()
                     .child(
                         Input::new(&prefs.filter)
                             .appearance(false)
                             .bordered(false)
-                            .prefix(icon("search", DIM).size(px(13.)))
+                            .prefix(icon("search", p.sub).size(px(13.)))
                             .cleanable(true),
                     ),
             )
@@ -490,17 +495,17 @@ impl Axon {
             .child(
                 row()
                     .border_t_1()
-                    .border_color(rgb(EDGE))
+                    .border_color(rgb(p.border))
                     .pt_2()
                     .gap_2()
                     .child(
-                        label("Ctrl-Shift-E", DIM)
-                            .bg(rgb(0x2b2e33))
+                        label("Ctrl-Shift-E", p.sub)
+                            .bg(rgb(p.raised))
                             .rounded(px(3.))
                             .px_1()
                             .text_size(px(11.)),
                     )
-                    .child(label("Focus Navbar", DIM).text_size(px(11.))),
+                    .child(label("Focus Navbar", p.sub).text_size(px(11.))),
             );
         let mut content = col()
             .id(("preference-page", prefs.page))
@@ -511,7 +516,7 @@ impl Axon {
             .pb_5();
         if matches.is_empty() {
             content =
-                content.child(label("Try another search or press Esc to clear it.", DIM).pt_3());
+                content.child(label("Try another search or press Esc to clear it.", p.sub).pt_3());
         } else {
             match prefs.page {
                 0 => {
@@ -536,7 +541,7 @@ impl Axon {
                                     cx,
                                 ),
                             )
-                            .bg(rgb(0x11141b))
+                            .bg(rgb(p.side))
                             .px_4(),
                         )
                         .child(section("Typography"))
@@ -563,9 +568,9 @@ impl Axon {
                                 .mt_4()
                                 .rounded(px(cfg.cell_radius))
                                 .overflow_hidden()
-                                .bg(rgb(palette().paper))
+                                .bg(rgb(p.paper))
                                 .border_1()
-                                .border_color(rgb(EDGE))
+                                .border_color(rgb(p.border))
                                 .p_2()
                                 .child(
                                     Editor::new(&prefs.sample)
@@ -598,7 +603,7 @@ impl Axon {
                                     "Wait this long after the last change before saving.",
                                     stepper("Delay", format!("{} ms", cfg.autosave_ms), cx),
                                 )
-                                .bg(rgb(0x11141b))
+                                .bg(rgb(p.side))
                                 .px_4(),
                             )
                         })
@@ -615,26 +620,25 @@ impl Axon {
                         ));
                 }
                 2 => {
-                    content =
-                        content
-                            .child(section("Explorer"))
-                            .child(setting(
-                                "Show Hidden Files",
-                                "Include dotfiles in the explorer and workspace search.",
-                                toggle("Hidden", cfg.hidden, cx),
-                            ))
-                            .child(setting(
-                                "Explorer Width",
-                                "Set the width of the project panel in pixels.",
-                                stepper("Explorer width", format!("{} px", cfg.left as u32), cx),
-                            ))
-                            .child(section("Open folders"))
-                            .when(self.project.roots.is_empty(), |r| {
-                                r.child(label("No folders open", DIM).pt_3())
-                            })
-                            .children(self.project.roots.iter().map(|root| {
-                                label(root.display().to_string(), FG).pt_3().truncate()
-                            }));
+                    content = content
+                        .child(section("Explorer"))
+                        .child(setting(
+                            "Show Hidden Files",
+                            "Include dotfiles in the explorer and workspace search.",
+                            toggle("Hidden", cfg.hidden, cx),
+                        ))
+                        .child(setting(
+                            "Explorer Width",
+                            "Set the width of the project panel in pixels.",
+                            stepper("Explorer width", format!("{} px", cfg.left as u32), cx),
+                        ))
+                        .child(section("Open folders"))
+                        .when(self.project.roots.is_empty(), |r| {
+                            r.child(label("No folders open", p.sub).pt_3())
+                        })
+                        .children(self.project.roots.iter().map(|root| {
+                            label(root.display().to_string(), p.text).pt_3().truncate()
+                        }));
                 }
                 3 => {
                     let shell = if cfg.shell.is_empty() {
@@ -689,10 +693,10 @@ impl Axon {
                                 .flex_none()
                                 .h(px(38.))
                                 .border_b_1()
-                                .border_color(rgb(EDGE))
+                                .border_color(rgb(p.border))
                                 .child(name)
                                 .child(div().flex_1())
-                                .child(label(keys, DIM).text_size(px(12.))),
+                                .child(label(keys, p.sub).text_size(px(12.))),
                         );
                     }
                 }
@@ -704,8 +708,8 @@ impl Axon {
             .flex_none()
             .gap_2()
             .child(
-                label("User", BLUE)
-                    .bg(rgb(0x0b304d))
+                label("User", p.accent)
+                    .bg(rgba((p.accent << 8) | 0x20))
                     .px_1()
                     .py(px(2.))
                     .rounded(px(4.)),
@@ -717,7 +721,7 @@ impl Axon {
                     .py(px(2.))
                     .rounded(px(4.))
                     .border_1()
-                    .border_color(rgb(EDGE))
+                    .border_color(rgb(p.border))
                     .child(if changed {
                         "Apply and edit settings.toml"
                     } else {
@@ -738,13 +742,13 @@ impl Axon {
                 .w(px(74.))
                 .when(!enabled, |b| b.opacity(0.45))
                 .when(cmd == "OK", |b| {
-                    b.bg(rgb(0x123c5c))
-                        .border_color(rgb(0x285274))
-                        .text_color(rgb(0x9bd5ff))
+                    b.bg(rgb(p.accent))
+                        .border_color(rgb(p.accent))
+                        .text_color(rgb(p.bg))
                 })
                 .when(enabled, |b| {
                     b.cursor_pointer()
-                        .hover(|r| r.border_color(rgb(DIM)))
+                        .hover(move |r| r.border_color(rgb(p.sub)))
                         .on_click(cx.listener(move |s, _, w, cx| s.finish_settings(cmd, w, cx)))
                 })
                 .child(cmd)
@@ -761,7 +765,7 @@ impl Axon {
                     } else {
                         PAGES[prefs.page].0
                     },
-                    FG,
+                    p.text,
                 )
                 .text_size(px(16.))
                 .pt_1()
@@ -771,7 +775,7 @@ impl Axon {
             .child(
                 row()
                     .border_t_1()
-                    .border_color(rgb(EDGE))
+                    .border_color(rgb(p.border))
                     .h(px(51.))
                     .flex_none()
                     .gap_2()
@@ -779,14 +783,14 @@ impl Axon {
                         r.child(
                             hit("pref-default")
                                 .px_1()
-                                .child(label("Reset page", DIM).text_size(px(12.)))
+                                .child(label("Reset page", p.sub).text_size(px(12.)))
                                 .on_click(
                                     cx.listener(|s, _, w, cx| s.adjust("Reset page", 1, w, cx)),
                                 ),
                         )
                     })
                     .child(
-                        label(self.message.clone(), DIM)
+                        label(self.message.clone(), p.sub)
                             .text_size(px(11.))
                             .truncate()
                             .flex_1(),
@@ -799,26 +803,26 @@ impl Axon {
             .rounded(px(13.))
             .overflow_hidden()
             .border_1()
-            .border_color(rgb(0x45474c))
+            .border_color(rgb(p.border))
             .shadow_lg()
-            .bg(rgb(BG))
+            .bg(rgb(p.paper))
             .font_family(theme::FONT)
             .text_size(px(13.))
-            .text_color(rgb(FG))
+            .text_color(rgb(p.text))
             .w(px((f32::from(dims.width) - 36.).clamp(320., 886.)))
             .h(px((f32::from(dims.height) - 48.).clamp(280., 726.)))
             .child(
                 row()
-                    .bg(rgb(0x303237))
+                    .bg(rgb(p.raised))
                     .h(px(32.))
                     .flex_none()
                     .pl_3()
                     .pr_1()
-                    .child(label("Settings", FG).text_size(px(12.)))
+                    .child(label("Settings", p.text).text_size(px(12.)))
                     .child(div().flex_1())
                     .child(
                         hit("pref-close")
-                            .child(icon("x", FG).size(px(13.)))
+                            .child(icon("x", p.text).size(px(13.)))
                             .on_click(
                                 cx.listener(|s, _, w, cx| s.finish_settings("Cancel", w, cx)),
                             ),
@@ -829,7 +833,7 @@ impl Axon {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(rgba(0x04051099))
+            .bg(rgba((p.bg << 8) | 0x99))
             .flex()
             .items_center()
             .justify_center()
@@ -843,6 +847,7 @@ mod tests {
     #[test]
     fn search_matches_commands_and_settings() {
         assert_eq!(super::pages("font family"), [0]);
+        assert_eq!(super::pages("ayu dark"), [0]);
         assert_eq!(super::pages("open folder"), [5]);
         assert!(super::pages("xyz123").is_empty());
         assert_eq!(super::pages(""), [0, 1, 2, 3, 4, 5]);

@@ -36,7 +36,7 @@ impl Default for Settings {
             plot_style: "Ember".into(),
             hidden: false,
             show_minimap: true,
-            theme: theme::THEMES[0].into(),
+            theme: theme::DEFAULT_THEME.into(),
             font_family: theme::FONT.into(),
             cell_radius: 12.,
             syntax: HashMap::new(),
@@ -82,6 +82,9 @@ impl Settings {
                 } else {
                     default
                 }
+            }
+            if !theme::THEMES.contains(&settings.theme.as_str()) {
+                settings.theme = theme::DEFAULT_THEME.into();
             }
             settings.font_size = bounded(settings.font_size, 9., 32., 14.);
             settings.cell_radius = bounded(settings.cell_radius, 0., 24., 12.);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0 · seventh local build
+
+- Added Ayu Dark for the workspace, editor and terminal. New profiles and profiles without a saved theme now use Ayu Dark. Existing theme selections and custom syntax colors are preserved.
+- Settings now uses the workspace palette for its sidebar, controls, text and buttons. Theme previews update both together.
+
 ## 0.1.0 · sixth local build
 
 - Notebook cells use the full editor width with narrow side margins.

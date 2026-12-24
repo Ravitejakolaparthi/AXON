@@ -96,7 +96,7 @@ Drag a cell's empty header area to reorder. The command palette also exposes spl
 
 ### Appearance
 
-Press **Ctrl+,** or use the gear on the left rail. Expand a category to jump to a section. **Ctrl+F** filters categories and shortcuts. **Esc** clears a search first. Use **Ctrl+Shift+E** to focus the navigation pane, **↑/↓** to switch categories, **Apply** or **Ctrl+S** to save and stay open, **OK** to save and close, or **Escape** to discard changes since the last save. Under **Appearance** choose Tokyo Night, One Dark Pro or Nord from **Color Theme**. Tokyo Night is the default. Each preset sets the notebook chrome, editor syntax, terminal palette and selection colors. Choose **Syntax colors** to override individual tokens such as keywords or comments with a six-digit hex value. Clear a token's value to return to the current preset. Overrides persist across theme changes.
+Press **Ctrl+,** or use the gear on the left rail. Expand a category to jump to a section. **Ctrl+F** filters categories and shortcuts. **Esc** clears a search first. Use **Ctrl+Shift+E** to focus the navigation pane, **↑/↓** to switch categories, **Apply** or **Ctrl+S** to save and stay open, **OK** to save and close, or **Escape** to discard changes since the last save. Under **Appearance** choose Ayu Dark, Tokyo Night, One Dark Pro or Nord from **Color Theme**. AXON defaults to [Ayu Dark](https://github.com/ayu-theme/ayu-colors/blob/master/themes/dark.yaml) unless you have saved a theme. Each preset sets the notebook chrome, Settings popup, editor syntax, terminal palette and selection colors. Choose **Syntax colors** to override individual tokens such as keywords or comments with a six-digit hex value. Clear a token's value to return to the current preset. Overrides persist across theme changes.
 
 **Font family** searches installed fonts and includes a preview. The editor and terminal share the selected family and size. JetBrains Mono ships in regular, italic, bold and bold italic. Use a monospace family to keep the terminal grid aligned. **Corner Radius** accepts 0–24 pixels. Appearance changes preview live. The Keymap page lists default shortcuts. To add custom bindings, use **Edit in settings.toml** and relaunch after saving.
 
@@ -134,7 +134,7 @@ System Python, Conda environments and AXON's private bridge are read-only in the
 Settings, session data and recovery notebooks live under `~/.config/axon` or `AXON_HOME`. Edit the generated `settings.toml` and relaunch for other settings. Examples of accepted keys follow.
 
 ```toml
-theme = "Tokyo Night"
+theme = "Ayu Dark"
 plot_style = "Ember"
 font_family = "JetBrains Mono"
 font_size = 14.0

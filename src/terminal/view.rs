@@ -8,6 +8,10 @@ use ui::*;
 
 pub(super) fn indexed(i: usize, p: theme::Palette) -> u32 {
     match i {
+        0..=15 if p.name == theme::AYU_DARK => [
+            0x1b1f29, 0xf06b73, 0x70bf56, 0xfdb04c, 0x4fbfff, 0xd0a1ff, 0x93e2c8, 0xc7c7c7,
+            0x686868, p.red, p.green, p.gold, p.blue, p.purple, p.cyan, 0xffffff,
+        ][i],
         0..=15 => [
             p.bg, p.red, p.green, p.gold, p.blue, p.purple, p.cyan, p.text, p.comment, 0xff91a4,
             0xb9e988, 0xffda95, 0x98baff, 0xd7b3ff, 0xa0e4ff, 0xffffff,

@@ -220,6 +220,19 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     cx.background_executor().timer(delay(520)).await;
     eprintln!("EDIT SETTINGS");
     cx.background_executor().timer(delay(1400)).await;
+    cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            assert_eq!(theme::palette().name, "Ayu Dark");
+            s.action("Color theme", w, cx);
+            s.submit(Some("Nord".into()), w, cx);
+            assert!(s.prefs.is_some());
+            assert_eq!(theme::palette().name, "Nord");
+        })
+    })
+    .unwrap();
+    cx.background_executor().timer(delay(400)).await;
+    eprintln!("EDIT NORD");
+    cx.background_executor().timer(delay(1150)).await;
     key("ctrl-f", cx).await;
     for k in ["s", "h", "e", "l", "l"] {
         key(k, cx).await;
@@ -232,6 +245,8 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     key("escape", cx).await;
     cx.update(|_, cx| {
         assert!(view.read(cx).prefs.is_none());
+        assert_eq!(theme::palette().name, "Ayu Dark");
+        assert_eq!(Settings::load().theme, "Ayu Dark");
         eprintln!("AXON EDIT PASS");
         cx.quit()
     })
