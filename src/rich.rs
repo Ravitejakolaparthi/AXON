@@ -279,8 +279,7 @@ impl Axon {
             .mt_1()
             .mx_2()
             .rounded(px(8.))
-            .max_h(px(460.))
-            .overflow_y_scroll()
+            .flex_none()
             .bg(rgb(palette().side))
             .p_3()
             .gap_2();

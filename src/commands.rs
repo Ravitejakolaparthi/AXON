@@ -617,6 +617,8 @@ impl Axon {
                 .language(if code { "python" } else { "plain" })
                 .line_number(code || t.is_text())
                 .folding(code)
+                // Only standalone file tabs need room to scroll past EOF.
+                .scroll_beyond_last_line((!t.is_text()).then_some(0))
                 .soft_wrap(self.settings.wrap || (!code && !t.is_text()))
                 .default_value(text)
         });

@@ -274,14 +274,56 @@ impl Axon {
                     }),
             )
         } else {
-            let lines = c.source().split('\n').count().clamp(1, 36);
-            let height = px(lines.max(if c.kind() == "markdown" { 3 } else { 1 }) as f32
-                * self.settings.font_size
-                * self.settings.line_height
-                + 16.);
             let e = self.ensure_editor(i, w, cx).unwrap();
+            let state = e.read(cx);
+            // Before first layout the editor has no display map. After layout
+            // use visual rows, including soft wrapping and collapsed Python blocks.
+            let rows = if state.line_height().is_some() {
+                state.display_map().display_row_count()
+            } else {
+                c.source().split('\n').count()
+            };
+            // Bound shaping work for enormous pasted cells. The editor retains
+            // its own scrollbar only above this many displayed rows.
+            let minimum = if c.kind() == "markdown" { 3 } else { 1 };
+            let fit = move |rows: usize| rows.clamp(minimum, 512);
+            let height =
+                px(fit(rows) as f32 * self.settings.font_size * self.settings.line_height + 16.);
+            let editor = e.clone();
+            let last_caret = self.tab().last_caret.clone();
+            let owner = cx.weak_entity();
+            let tab_id = self.tab().id;
             card = card.child(
                 div()
+                    .on_children_prepainted(move |_, w, cx| {
+                        if fit(editor.read(cx).display_map().display_row_count()) != fit(rows) {
+                            // GPUI holds the list during prepaint. Invalidate this
+                            // row after layout, preserving its absolute scroll offset.
+                            let owner = owner.clone();
+                            cx.defer(move |cx| {
+                                let _ = owner.update(cx, |s, cx| {
+                                    let t = s.tab();
+                                    if t.id == tab_id
+                                        && let Some(j) = t.visible.iter().position(|&n| n == i)
+                                    {
+                                        t.list.remeasure_items(j..j + 1);
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        }
+                        // Only reveal a moving caret. Repainting on a wheel event
+                        // must never pull the viewport back to the active line.
+                        let state = editor.read(cx);
+                        if state.focus_handle(cx).is_focused(w)
+                            && let Some(geometry) = state.prepaint_caret_geometry()
+                        {
+                            let caret = Some((editor.entity_id(), state.cursor()));
+                            if last_caret.replace(caret) != caret {
+                                w.request_autoscroll(geometry.cursor_bounds().dilate(px(8.)));
+                            }
+                        }
+                    })
                     .id(format!("source-{}", c.key))
                     // GPUI dispatches bound editor actions before raw key listeners.
                     // Keep plain Enter in the editor and route execution to the notebook.
@@ -317,6 +359,7 @@ impl Axon {
                             .appearance(false)
                             .bordered(false)
                             .text_size(px(self.settings.font_size))
+                            .line_height(relative(self.settings.line_height))
                             .h(height),
                     ),
             );
@@ -330,7 +373,7 @@ impl Axon {
             .items_center()
             .px_4()
             .pt(px(if i == 0 { 18. } else { 13. }))
-            .child(div().w_full().max_w(px(910.)).child(card));
+            .child(card);
         if last {
             row_item = row_item.child(
                 row()

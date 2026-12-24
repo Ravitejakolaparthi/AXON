@@ -11,6 +11,8 @@ mod preferences;
 mod project;
 mod rich;
 #[cfg(feature = "ui-smoke")]
+mod scroll_smoke;
+#[cfg(feature = "ui-smoke")]
 mod smoke;
 mod state;
 mod terminal;
@@ -673,6 +675,10 @@ fn main() {
                 #[cfg(feature = "ui-smoke")]
                 if std::env::var_os("AXON_PLOTS_TEST").is_some() {
                     environments::smoke(view.clone(), w, cx);
+                }
+                #[cfg(feature = "ui-smoke")]
+                if std::env::var_os("AXON_SCROLL_TEST").is_some() {
+                    scroll_smoke::start(view.clone(), w, cx)
                 }
                 #[cfg(feature = "ui-smoke")]
                 if std::env::var_os("AXON_EDIT_TEST").is_some() {

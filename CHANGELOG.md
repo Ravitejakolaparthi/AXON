@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0 · sixth local build
+
+- Notebook cells use the full editor width with narrow side margins.
+- Scrolling moves through code and output together. Wrapped lines change the cell height when the window resizes, and keyboard navigation keeps the caret in view.
+
 ## 0.1.0 · fifth local build
 
 - Fixed notebook mouse focus, keyboard editing, Markdown preview and navigation to distant cells.
