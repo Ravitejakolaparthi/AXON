@@ -271,6 +271,11 @@ fn write_file(path: &Path, bytes: &[u8], expected: Option<&[u8]>, exclusive: boo
         .unwrap_or(Path::new("."));
     let mut file = NamedTempFile::new_in(parent)?;
     file.write_all(bytes)?;
+    // A lock on the destination inode would be lost when it is replaced.
+    // Independent opens of the directory coordinate both threads and processes
+    // on Linux, including paths through different aliases of that directory.
+    let directory = fs::File::open(parent)?;
+    directory.lock()?;
     if let Ok(meta) = fs::symlink_metadata(path) {
         ensure!(
             meta.is_file(),
@@ -279,10 +284,12 @@ fn write_file(path: &Path, bytes: &[u8], expected: Option<&[u8]>, exclusive: boo
         file.as_file().set_permissions(meta.permissions())?;
     }
     file.as_file().sync_all()?;
+    #[cfg(test)]
+    tests::interrupt_at(path, "prepared");
     if let Some(old) = expected {
         let disk = fs::read(path)?;
         if disk != old {
-            bail!("File changed on disk. Use Save As or reopen.")
+            bail!("File changed on disk. Compare with disk or use Save As.")
         }
         if bytes == old {
             return Ok(());
@@ -293,13 +300,84 @@ fn write_file(path: &Path, bytes: &[u8], expected: Option<&[u8]>, exclusive: boo
     } else {
         file.persist(path)?;
     }
-    fs::File::open(parent)?.sync_all()?;
+    #[cfg(test)]
+    tests::interrupt_at(path, "replaced");
+    directory.sync_all()?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::{Command, Stdio};
+
+    // Exit without running destructors, only in the dedicated test subprocess.
+    pub(super) fn interrupt_at(path: &Path, phase: &str) {
+        if std::env::var("AXON_TEST_CRASH").as_deref() == Ok(phase)
+            && std::env::var_os("AXON_TEST_DIR")
+                .is_some_and(|d| path == Path::new(&d).join("work.ipynb"))
+        {
+            std::process::exit(77);
+        }
+    }
+
+    fn writer(dir: &Path, name: &str) -> Command {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", "tests::save_worker"])
+            .env("AXON_TEST_DIR", dir)
+            .env("AXON_TEST_EDIT", name)
+            .stdout(Stdio::null());
+        cmd
+    }
+
+    #[test]
+    fn save_worker() -> Result<()> {
+        let Ok(edit) = std::env::var("AXON_TEST_EDIT") else {
+            return Ok(());
+        };
+        let dir = std::path::PathBuf::from(std::env::var_os("AXON_TEST_DIR").unwrap());
+        let old = fs::read(dir.join("original"))?;
+        let mut book = Book::parse(&old)?;
+        book.cells[0].set(&edit);
+        let bytes = book.encode(false)?;
+        create_new(&dir.join(&edit), &bytes)?;
+        if let Err(e) = atomic(&dir.join("work.ipynb"), &bytes, Some(&old)) {
+            assert!(e.to_string().contains("File changed on disk"));
+            std::process::exit(78);
+        }
+        fs::remove_file(dir.join(edit))?;
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_writers_and_interrupted_saves() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let path = dir.join("work.ipynb");
+        let old = Book::default().encode(false)?;
+        fs::write(dir.join("original"), &old)?;
+        let source =
+            |p: &Path| -> Result<String> { Ok(Book::parse(&fs::read(p)?)?.cells[0].source()) };
+        for (phase, expected) in [("prepared", ""), ("replaced", "replaced")] {
+            fs::write(&path, &old)?;
+            let status = writer(dir, phase).env("AXON_TEST_CRASH", phase).status()?;
+            assert_eq!(status.code(), Some(77));
+            assert_eq!(source(&path)?, expected);
+            assert_eq!(source(&dir.join(phase))?, phase);
+        }
+        fs::write(&path, &old)?;
+        let mut a = writer(dir, "left").spawn()?;
+        let mut b = writer(dir, "right").spawn()?;
+        let (saved, conflict) = match (a.wait()?.code(), b.wait()?.code()) {
+            (Some(0), Some(78)) => ("left", "right"),
+            (Some(78), Some(0)) => ("right", "left"),
+            other => panic!("expected one conflict, got {other:?}"),
+        };
+        assert_eq!(source(&path)?, saved);
+        assert_eq!(source(&dir.join(conflict))?, conflict);
+        assert!(!dir.join(saved).exists());
+        Ok(())
+    }
     #[test]
     fn roundtrip() -> Result<()> {
         let v = json!({"cells":[{"id":"k","cell_type":"code","metadata":{"tags":["foo"]},"source":["π\n","🐍"],"execution_count":4,"outputs":[{"output_type":"display_data","data":{"image/png":"AAAA","x/test":"opaque"},"metadata":{}}],"custom":123},{"id":"p","cell_type":"markdown","source":"hi","attachments":{"a":{}},"metadata":{}}],"metadata":{"a":1},"extension":true,"nbformat":4,"nbformat_minor":5});

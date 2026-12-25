@@ -12,6 +12,7 @@ mod panel;
 mod plots;
 mod preferences;
 mod project;
+mod recovery;
 mod rich;
 #[cfg(feature = "ui-smoke")]
 mod scroll_smoke;
@@ -40,6 +41,7 @@ use std::{
 };
 
 struct Prompt {
+    comparison: Option<recovery::Comparison>,
     kind: String,
     field: Entity<InputState>,
     index: usize,
@@ -80,23 +82,6 @@ struct Axon {
     harper: harper::Harper,
     issues: Vec<V>,
 }
-fn scan(dir: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<_> = fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            !p.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .starts_with('.')
-                && (p.is_dir() || p.extension().is_some_and(|e| e == "ipynb"))
-        })
-        .collect();
-    files.sort();
-    files
-}
 fn default_python(s: &Settings) -> String {
     if !s.python.is_empty() {
         return s.python.clone();
@@ -106,9 +91,6 @@ fn default_python(s: &Settings) -> String {
         .unwrap_or_else(kernel::bridge_python)
         .display()
         .to_string()
-}
-fn recovery(id: usize) -> PathBuf {
-    home().join(format!("recovery-{}-{id}.ipynb", std::process::id()))
 }
 impl Axon {
     fn tab(&self) -> &Tab {
@@ -251,7 +233,9 @@ impl Axon {
                     .await;
                 let _ = weak.update(cx, |s, cx| {
                     if conflicts.contains(&s.tab().id) && !s.tab().saving {
-                        s.message = "External changes detected • Reopen or Save As".into();
+                        s.message =
+                            "External changes • Compare with disk, Reload from disk or Save As"
+                                .into();
                         cx.notify()
                     }
                     if s.side == 1 {
@@ -388,7 +372,8 @@ impl Axon {
         if t.saving {
             return;
         }
-        let path = target.clone().unwrap_or_else(|| recovery(t.id));
+        let snapshot = t.snapshot.clone();
+        let path = target.clone().unwrap_or_else(|| snapshot.clone());
         let (id, rev, book) = (t.id, t.rev, t.book.clone());
         let text = t.is_text();
         let original = t.original.clone();
@@ -416,7 +401,7 @@ impl Axon {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let bytes = if text && named && !export && !strip {
+                    let bytes = if text && !export && !strip {
                         project::files::text_bytes(&book, original.as_deref().map(Vec::as_slice))
                     } else if export {
                         book.script().into_bytes()
@@ -424,11 +409,7 @@ impl Axon {
                         book.encode(strip)?
                     };
                     if named && !export && !strip {
-                        if text {
-                            atomic(&recovery(id), &book.encode(false)?, None)?
-                        } else {
-                            atomic(&recovery(id), &bytes, None)?;
-                        }
+                        atomic(&snapshot, &bytes, None)?;
                     }
                     if named && expected.is_none() {
                         axon_notebook::create_new(&path, &bytes)?;
@@ -436,7 +417,7 @@ impl Axon {
                         atomic(&path, &bytes, expected.as_ref().map(|v| v.as_slice()))?;
                     }
                     if named && !export && !strip {
-                        let _ = fs::remove_file(recovery(id));
+                        let _ = fs::remove_file(&snapshot);
                     }
                     Ok::<_, anyhow::Error>(bytes)
                 })
@@ -452,6 +433,9 @@ impl Axon {
                                 if !export && !strip {
                                     t.last_check =
                                         fs::metadata(&p).ok().and_then(|m| m.modified().ok());
+                                    if t.path.as_ref() != Some(&p) {
+                                        t.snapshot = recovery::snapshot(Some(&p));
+                                    }
                                     t.path = Some(p);
                                     t.original = Some(Arc::new(bytes));
                                     t.dirty = t.rev != rev;

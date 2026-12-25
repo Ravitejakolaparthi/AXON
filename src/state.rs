@@ -201,6 +201,7 @@ pub struct Tab {
     pub book: Book,
     pub path: Option<PathBuf>,
     pub original: Option<Arc<Vec<u8>>>,
+    pub snapshot: PathBuf,
     pub rev: u64,
     pub dirty: bool,
     pub saving: bool,
@@ -247,6 +248,7 @@ impl Tab {
             book,
             path: path.clone(),
             original: bytes.map(Arc::new),
+            snapshot: recovery::snapshot(path.as_deref()),
             rev: 0,
             dirty: false,
             saving: false,
@@ -301,16 +303,20 @@ impl Tab {
             })
     }
     pub fn is_text(&self) -> bool {
-        self.path
-            .as_ref()
-            .is_some_and(|p| !project::files::notebook(p))
+        !project::files::notebook(self.path.as_ref().unwrap_or(&self.snapshot))
     }
     pub fn title(&self) -> String {
         self.path
             .as_ref()
             .and_then(|p| p.file_name())
             .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| format!("Untitled {}.ipynb", self.id))
+            .unwrap_or_else(|| {
+                if self.is_text() {
+                    format!("Recovered {}.txt", self.id)
+                } else {
+                    format!("Untitled {}.ipynb", self.id)
+                }
+            })
     }
     pub fn selection(&self) -> std::ops::Range<usize> {
         let a = self.anchor.unwrap_or(self.current);

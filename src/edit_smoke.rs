@@ -123,6 +123,11 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
 async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("editing.ipynb");
+    if std::env::var_os("AXON_RECOVERY_TEST").is_some() {
+        conflicts(&view, cx, tmp.path()).await;
+        cx.update(|_, cx| cx.quit()).unwrap();
+        return;
+    }
     let delay = |ms| Duration::from_millis(ms);
     let mut b = Book::default();
     b.cells = vec![
@@ -433,4 +438,113 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
         cx.quit()
     })
     .unwrap()
+}
+
+// Exercise the same Save, Reload and Recover actions a user invokes, with a
+// conflicting external writer and no user notebooks or kernels involved.
+async fn conflicts(view: &Entity<Axon>, cx: &mut AsyncWindowContext, root: &Path) {
+    let pause = Duration::from_millis(300);
+    for name in ["training.ipynb", "notes.txt"] {
+        let path = root.join(name);
+        let content = |source: &str| {
+            if project::files::notebook(&path) {
+                let mut b = Book::default();
+                b.cells[0].key = "stable".into();
+                b.cells[0].set(source);
+                b.encode(false).unwrap()
+            } else {
+                format!("{source}\r\n").into_bytes()
+            }
+        };
+        fs::write(&path, content("original")).unwrap();
+        let (book, bytes) = read_book(&path).unwrap();
+        let snapshot = cx
+            .update(|w, cx| {
+                view.update(cx, |s, cx| {
+                    s.settings.autosave_ms = 0;
+                    s.add(book, Some(path.clone()), Some(bytes));
+                    s.current().book.cells[0].set("local\n");
+                    s.dirty(s.active, cx);
+                    fs::write(&path, content("external")).unwrap();
+                    s.action("Save", w, cx);
+                    s.tab().snapshot.clone()
+                })
+            })
+            .unwrap();
+        cx.background_executor().timer(pause).await;
+        assert_eq!(read_book(&snapshot).unwrap().0.cells[0].source(), "local\n");
+        assert_eq!(fs::read(&path).unwrap(), content("external"));
+        cx.update(|w, cx| {
+            view.update(cx, |s, cx| {
+                assert!(s.tab().dirty && !s.tab().saving);
+                s.action("Compare with disk", w, cx)
+            })
+        })
+        .unwrap();
+        cx.background_executor().timer(pause).await;
+        cx.update(|w, cx| {
+            view.update(cx, |s, cx| {
+                let lines = &s
+                    .dialog
+                    .as_ref()
+                    .unwrap()
+                    .comparison
+                    .as_ref()
+                    .unwrap()
+                    .lines;
+                assert!(
+                    lines.iter().any(|l| l == "+local") && lines.iter().any(|l| l == "-external")
+                );
+                fs::write(&path, content("newer")).unwrap();
+                s.submit(Some("Keep snapshot and reload".into()), w, cx)
+            })
+        })
+        .unwrap();
+        cx.background_executor().timer(pause).await;
+        cx.update(|w, cx| {
+            view.update(cx, |s, cx| {
+                assert!(s.tab().dirty && s.message.contains("cancelled"));
+                assert_eq!(s.tab().book.cells[0].source(), "local\n");
+                s.action("Reload from disk", w, cx)
+            })
+        })
+        .unwrap();
+        cx.background_executor().timer(pause).await;
+        cx.update(|w, cx| {
+            view.update(cx, |s, cx| {
+                s.submit(Some("Keep snapshot and reload".into()), w, cx)
+            })
+        })
+        .unwrap();
+        cx.background_executor().timer(pause).await;
+        cx.update(|w, cx| {
+            view.update(cx, |s, cx| {
+                assert!(!s.tab().dirty && s.tab().tx.is_none());
+                assert_eq!(s.tab().book.cells[0].source().trim(), "newer");
+                s.action("Recover", w, cx);
+                s.submit(
+                    Some(snapshot.file_name().unwrap().to_str().unwrap().into()),
+                    w,
+                    cx,
+                )
+            })
+        })
+        .unwrap();
+        cx.background_executor().timer(pause).await;
+        let copy = root.join(format!("copy-{name}"));
+        cx.update(|w, cx| {
+            view.update(cx, |s, cx| {
+                s.submit(Some("Open recovery copy".into()), w, cx);
+                assert_eq!(s.tab().book.cells[0].source(), "local\n");
+                assert!(s.tab().dirty && s.tab().path.is_none() && s.tab().tx.is_none());
+                s.action("Save As", w, cx);
+                s.submit(Some(copy.display().to_string()), w, cx)
+            })
+        })
+        .unwrap();
+        cx.background_executor().timer(pause).await;
+        assert_eq!(fs::read(&copy).unwrap(), fs::read(&snapshot).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), content("newer"));
+    }
+    eprintln!("AXON RECOVERY PASS");
 }

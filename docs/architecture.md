@@ -14,7 +14,7 @@
   [notebook schema](https://nbformat.readthedocs.io/en/latest/format_description.html) and
   [PyTorch extension modes](https://docs.pytorch.org/docs/stable/notes/extending.html).
 
-## Runtime contracts
+## Runtime 
 
 The bundled [GPUI Kit](https://github.com/longbridge/gpui-kit) release is pinned to 1.1.0 and uses GPUI 0.3.0. Both Linux backends are enabled. The component editor uses Tree-sitter Python 0.23.6. An editor is allocated when GPUI requests a visible row or a small overdraw area. The tab retains touched editors for their selection and undo history and keeps a queue of 48 untouched editor keys. The minimap retains miniature line data keyed by cell identity and a weak reference to its current JSON. Ordinary scrolling needs no per-cell Python work.
 

@@ -1345,7 +1345,7 @@ impl Render for Axon {
         if !self.zen {
             center = center.child(filebar);
             if t.is_text() {
-                let path = t.path.as_ref().unwrap();
+                let path = t.path.as_ref().unwrap_or(&t.snapshot);
                 center = center.child(
                     row()
                         .px_3()
@@ -1766,6 +1766,9 @@ impl Render for Axon {
                 "Open path" => "Open file or folder by path",
                 "Folder path" => "Enter a folder path",
                 "Open" => "Open file",
+                "Recover" => "Compare a snapshot with this tab · newest first",
+                "Recovery comparison" => "Source changes · − current tab   + recovery",
+                "Compare with disk" => "Source changes · − disk   + current tab",
                 "Terminal shell" => "Default shell for new terminals · Choose or type a path",
                 "Syntax colors" => "Syntax colors · Type to filter tokens",
                 k if k.starts_with("Color · ") => k,
@@ -1787,7 +1790,7 @@ impl Render for Axon {
             };
             let mut dialog =
                 col()
-                    .w(px((width - 44.).clamp(220., 530.)))
+                    .w(px((width - 44.).clamp(220., if d.comparison.is_some() { 810. } else { 530. })))
                     .p_3()
                     .gap_2()
                     .bg(rgb(palette().paper))
@@ -1810,6 +1813,26 @@ impl Render for Axon {
                     )
                     .when_some(self.project.active_prompt.as_ref(), |r, path| {
                         r.child(label(path.display().to_string(), p.sub).truncate())
+                    })
+                    .when_some(d.comparison.as_ref(), |r, data| {
+                        let mut preview = col().id("source-comparison")
+                            .max_h(px((f32::from(w.viewport_size().height) - 390.).clamp(70., 360.)))
+                            .overflow_y_scroll().bg(rgb(p.bg)).p_2()
+                            .font_family(self.settings.font_family.clone());
+                        for line in &data.lines {
+                            let color = match line.chars().next() {
+                                Some('+') => p.green,
+                                Some('-') => p.red,
+                                Some('@') => p.accent,
+                                _ => p.text,
+                            };
+                            preview = preview.child(label(line.clone(), color).flex_none());
+                        }
+                        r.child(preview).child(label(if data.recovered {
+                            "Opens a separate copy. Outputs and metadata are hidden here."
+                        } else {
+                            "Reload replaces the entire file in this tab and disconnects its kernel. Unsaved edits go to Recover."
+                        }, p.sub))
                     })
                     .child(Input::new(&d.field))
                     .when(d.kind.starts_with("Color · "), |r| {

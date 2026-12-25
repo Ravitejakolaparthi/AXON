@@ -32,6 +32,8 @@ pub const COMMANDS: &[&str] = &[
     "Save",
     "Save As",
     "Recover",
+    "Compare with disk",
+    "Reload from disk",
     "Export Python",
     "Export stripped copy",
     "Close tab",
@@ -192,6 +194,7 @@ impl Axon {
             }
         });
         self.dialog = Some(Prompt {
+            comparison: None,
             kind: kind.into(),
             field,
             index: 0,
@@ -243,6 +246,7 @@ impl Axon {
                         | "Harper suggestions"
                         | "Syntax colors"
                         | "Commands"
+                        | "Recover"
                         | "Terminal shell"
                         | "Quick open"
                         | "Search results"
@@ -300,9 +304,17 @@ impl Axon {
             "Folder path" | "Recent folders" | "Add folder path" if !value.is_empty() => {
                 self.set_folder(self.dir.join(value), kind == "Add folder path", cx)
             }
-            "Open path" | "Recent" | "Recover" if !value.is_empty() => {
-                self.open(self.dir.join(value), cx)
+            "Recover" if d.options.contains(&value) => {
+                self.compare(Some(home().join(value)), w, cx)
             }
+            "Compare with disk" | "Reload from disk" | "Recovery comparison" => {
+                if let Some(comparison) = d.comparison
+                    && d.options.contains(&value)
+                {
+                    self.resolve_comparison(comparison, &value, w, cx)
+                }
+            }
+            "Open path" | "Recent" if !value.is_empty() => self.open(self.dir.join(value), cx),
             "Save As" | "Export Python" | "Export stripped copy" if !value.is_empty() => {
                 let mut p = self.dir.join(value);
                 if p.extension().is_none() && !self.tab().is_text() {
@@ -1064,28 +1076,26 @@ impl Axon {
                     self.message = format!("{e:#}")
                 }
             }
-            "Recent" | "Recover" => {
-                let files = match cmd {
-                    "Recent" => self.session.recent.clone(),
-                    "Recover" => scan(&home())
-                        .into_iter()
-                        .filter(|p| {
-                            p.file_name()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .starts_with("recovery-")
-                        })
-                        .collect(),
-                    _ => vec![],
-                };
-                self.prompt(
-                    cmd,
-                    files.iter().map(|p| p.display().to_string()).collect(),
-                    "",
-                    w,
-                    cx,
-                )
+            "Compare with disk" | "Reload from disk" => self.compare(None, w, cx),
+            "Recover" => {
+                let files = recovery::available();
+                if files.is_empty() {
+                    self.message = "No recovery snapshots found".into();
+                } else {
+                    self.prompt(cmd, files, "", w, cx)
+                }
             }
+            "Recent" => self.prompt(
+                cmd,
+                self.session
+                    .recent
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect(),
+                "",
+                w,
+                cx,
+            ),
             "Commands" => self.prompt(
                 cmd,
                 COMMANDS.iter().map(|s| s.to_string()).collect(),
@@ -1096,8 +1106,8 @@ impl Axon {
             "Save" if self.tab().path.is_some() => {
                 self.write(self.active, self.tab().path.clone(), false, false, cx)
             }
-            "Save As" if self.tab().is_text() => {
-                self.prompt(cmd, vec![], &self.tab().title(), w, cx)
+            "Save" | "Save As" if self.tab().is_text() => {
+                self.prompt("Save As", vec![], &self.tab().title(), w, cx)
             }
             "Save" | "Save As" | "Export Python" | "Export stripped copy" => self.prompt(
                 if cmd == "Save" { "Save As" } else { cmd },
@@ -1172,7 +1182,7 @@ impl Axon {
                         self.project.closed.push(path);
                     }
                     if cmd == "Discard tab" {
-                        let _ = fs::remove_file(recovery(t.id));
+                        let _ = fs::remove_file(t.snapshot);
                     }
                     if self.tabs.is_empty() {
                         self.add(Book::default(), None, None)
