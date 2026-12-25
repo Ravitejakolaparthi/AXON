@@ -42,6 +42,11 @@ pub fn worker(dir: &Path, tx: Sender<V>, rx: Receiver<V>) -> Result<()> {
         tmp.path().join("plots.py"),
         include_str!("../python/plots.py"),
     )?;
+    std::fs::write(
+        tmp.path().join("training.py"),
+        include_str!("../python/training.py"),
+    )?;
+    std::fs::write(tmp.path().join("ml.py"), include_str!("../python/ml.py"))?;
     let mut child = Command::new(bridge_python())
         .args(["-I", "-u"])
         .arg(file)

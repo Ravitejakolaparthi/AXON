@@ -6,13 +6,18 @@ type Page = (&'static str, &'static [(&'static str, usize)], &'static str);
 const PAGES: [Page; 6] = [
     (
         "Appearance",
-        &[("Theme", 0), ("Typography", 3), ("Notebook cells", 6)],
-        "color theme colors editor font family size corner corners radius syntax typography",
+        &[("Theme", 0), ("Typography", 4), ("Notebook cells", 7)],
+        "color theme colors editor font family size corner corners radius syntax typography icons symbols file folder",
     ),
     (
         "Editor",
-        &[("Editing", 0), ("Auto save", 2), ("Notebooks", 5)],
-        "word wrap notebook auto save autosave delay minimap plots style matplotlib seaborn",
+        &[
+            ("Editing", 0),
+            ("Auto save", 2),
+            ("Notebooks", 5),
+            ("Writing", 8),
+        ],
+        "word wrap notebook auto save autosave delay minimap plots style matplotlib seaborn harper grammar spelling proofreading",
     ),
     (
         "Search & Files",
@@ -52,6 +57,9 @@ const BINDINGS: &[(&str, &str)] = &[
     ("Settings", "Ctrl ,"),
     ("Format", "Ctrl Shift I"),
     ("Run cell", "Ctrl Enter"),
+    ("Markdown preview", "Ctrl Shift V"),
+    ("Markdown preview to side", "Ctrl K   V"),
+    ("Harper suggestions", "Ctrl ."),
     ("Visualize", "Ctrl Shift V"),
 ];
 
@@ -295,6 +303,7 @@ impl Axon {
                 cfg.wrap = !cfg.wrap;
                 self.update_wrap(w, cx)
             }
+            "Harper" => cfg.harper = !cfg.harper,
             "Hidden" => {
                 cfg.hidden = !cfg.hidden;
                 self.refresh_project(false, cx)
@@ -324,6 +333,7 @@ impl Axon {
                 match self.prefs.as_ref().map(|p| p.page) {
                     Some(0) => {
                         cfg.theme = defaults.theme;
+                        cfg.icon_theme = defaults.icon_theme;
                         cfg.font_family = defaults.font_family;
                         cfg.font_size = defaults.font_size;
                         cfg.cell_radius = defaults.cell_radius;
@@ -333,6 +343,7 @@ impl Axon {
                     Some(1) => {
                         cfg.plot_style = defaults.plot_style;
                         cfg.wrap = defaults.wrap;
+                        cfg.harper = defaults.harper;
                         cfg.autosave_ms = defaults.autosave_ms;
                         self.mini = true;
                         cfg.show_minimap = true;
@@ -453,8 +464,8 @@ impl Axon {
                                 let prefs = s.prefs.as_mut().unwrap();
                                 prefs.page = i;
                                 prefs.scroll.scroll_to_top_of_item(
-                                    if i == 1 && index == 5 && s.settings.autosave_ms == 0 {
-                                        4
+                                    if i == 1 && index >= 5 && s.settings.autosave_ms == 0 {
+                                        index - 1
                                     } else {
                                         index
                                     },
@@ -544,6 +555,11 @@ impl Axon {
                             .bg(rgb(p.side))
                             .px_4(),
                         )
+                        .child(setting(
+                            "Icon Theme",
+                            "File and folder icons in Explorer and editor tabs.",
+                            choose("Icon theme", &cfg.icon_theme, cx),
+                        ))
                         .child(section("Typography"))
                         .child(setting(
                             "Font Family",
@@ -617,6 +633,12 @@ impl Axon {
                             "Plot Style",
                             "Style Matplotlib and Seaborn figures on the next run.",
                             choose("Plot style", &cfg.plot_style, cx),
+                        ))
+                        .child(section("Writing"))
+                        .child(setting(
+                            "Harper",
+                            "Check English spelling and grammar locally. Press Ctrl+. for suggestions.",
+                            toggle("Harper", cfg.harper, cx),
                         ));
                 }
                 2 => {

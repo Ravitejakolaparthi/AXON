@@ -39,6 +39,7 @@ pub const COMMANDS: &[&str] = &[
     "Plot style",
     "Plots",
     "Open plotting example",
+    "Open ML example",
     "Run",
     "Run selected",
     "Run all",
@@ -49,6 +50,22 @@ pub const COMMANDS: &[&str] = &[
     "Restart",
     "Inspect",
     "Inspect run",
+    "Compare tensors",
+    "ML inspector",
+    "Evaluate classification",
+    "Evaluate probabilities",
+    "Evaluate regression",
+    "Check gradients",
+    "Track metrics",
+    "Training intent",
+    "Objective direction",
+    "Prediction shape",
+    "Optimizer scope",
+    "Training curves",
+    "Audit dataset",
+    "Start new run",
+    "Save experiment",
+    "Load baseline",
     "Evaluate expression",
     "Visualize",
     "Variables",
@@ -73,6 +90,7 @@ pub const COMMANDS: &[&str] = &[
     "Select all terminal text",
     "Copy terminal",
     "Paste terminal",
+    "Icon theme",
     "Color theme",
     "Syntax colors",
     "Font family",
@@ -81,6 +99,10 @@ pub const COMMANDS: &[&str] = &[
     "Terminal shell",
     "Find",
     "Replace",
+    "Harper suggestions",
+    "Markdown source",
+    "Markdown preview",
+    "Markdown preview to side",
     "Add Markdown",
     "Insert above",
     "Insert below",
@@ -131,6 +153,16 @@ impl Axon {
                 .placeholder(match kind {
                     "Settings" => "Search settings",
                     "Quick open" => "Search files by name or path",
+                    "ML inspector" => "Select a NumPy array or scikit-learn estimator",
+                    "Evaluate classification" | "Evaluate regression" => "y_test y_pred [X_test]",
+                    "Evaluate probabilities" => "y_test positive_probabilities [X_test]",
+                    "Audit dataset" => "features labels [valid_features valid_labels]",
+                    "Save experiment" => "Name the current experiment",
+                    name if training::FIELDS.iter().any(|f| f.0 == name) => {
+                        training::FIELDS.iter().find(|f| f.0 == name).unwrap().2
+                    }
+                    "Compare tensors" => "actual, reference [, rtol, atol]",
+                    "Inspect" => "Variable, gradient or comparison call",
                     "Search in files" => "Search text across the workspace",
                     "New file" => "train.py",
                     "New folder" => "Folder name",
@@ -208,6 +240,7 @@ impl Axon {
                 if matches!(
                     d.kind.as_str(),
                     "Font family"
+                        | "Harper suggestions"
                         | "Syntax colors"
                         | "Commands"
                         | "Terminal shell"
@@ -226,7 +259,6 @@ impl Axon {
         let opts = self.choices(cx);
         let Some(d) = self.dialog.take() else { return };
         self.focus.focus(w, cx);
-        self.current().editing = false;
         let raw = d.field.read(cx).value().to_string();
         let value = pick
             .or_else(|| {
@@ -243,6 +275,9 @@ impl Axon {
             })
             .unwrap_or(raw);
         let kind = d.kind.as_str();
+        if kind != "Harper suggestions" && !(kind == "Commands" && value == "Harper suggestions") {
+            self.current().editing = false;
+        }
         match kind {
             "Plot actions" | "Workspace actions" | "Terminal actions" | "Commands" | "Settings"
             | "Close window" | "Close tab"
@@ -253,6 +288,7 @@ impl Axon {
                 }
                 self.action(&value, w, cx)
             }
+            "Harper suggestions" if d.options.contains(&value) => self.apply_harper(&value, w, cx),
             "Export figure" if !value.is_empty() => self.save_plot(&value, cx),
             "Quick open" | "Search results" => self.select_result(&value, cx),
             "Search in files" if !value.is_empty() => self.search_project(Some(value), w, cx),
@@ -296,6 +332,51 @@ impl Axon {
                 self.current().prompt = None;
                 self.send(json!({"cmd":"input","text":value}), cx)
             }
+            "Objective direction"
+            | "Prediction shape"
+            | "Optimizer scope"
+            | "Training curves"
+            | "Audit dataset"
+            | "Save experiment"
+            | "Load baseline" => {
+                if let Err(err) = self.training_submit(kind, value.trim(), cx) {
+                    self.current().lens.study.feedback = err.to_string();
+                    self.message = err.to_string();
+                }
+            }
+            "ML inspector" => self.send(json!({"cmd":"ml", "name": value.trim()}), cx),
+            "Evaluate classification" | "Evaluate regression" | "Evaluate probabilities" => {
+                let names = value
+                    .split(|c: char| c == ',' || c.is_whitespace())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>();
+                let task = match kind {
+                    "Evaluate regression" => "regression",
+                    "Evaluate probabilities" => "probability",
+                    _ => "classification",
+                };
+                self.send(json!({"cmd":"ml","task":task,"names":names}), cx)
+            }
+            "Compare tensors" => {
+                let parts = value
+                    .split(|c: char| c == ',' || c.is_whitespace())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>();
+                let tolerance =
+                    |v: &str| v.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.);
+                let limits = match parts.as_slice() {
+                    [_, _] => Some((1e-5, 1e-8)),
+                    [_, _, r, a] => tolerance(r).zip(tolerance(a)),
+                    _ => None,
+                };
+                if let Some((rtol, atol)) = limits {
+                    self.send(json!({"cmd":"compare","left":parts[0],"right":parts[1],"rtol":rtol,"atol":atol}), cx)
+                } else {
+                    self.message =
+                        "Enter two names, optionally followed by nonnegative rtol and atol.".into();
+                    self.prompt("Compare tensors", vec![], &value, w, cx);
+                }
+            }
             "Inspect" | "Evaluate expression" => {
                 self.current().lens.grad = false;
                 self.send(
@@ -311,7 +392,8 @@ impl Axon {
                     .iter()
                     .position(|v| v["op"].as_str().unwrap_or("").contains(&value))
                 {
-                    lens.step = i;
+                    lens.step_to(i);
+                    lens.network_page = 2;
                     lens.page = 2
                 }
             }
@@ -364,9 +446,8 @@ impl Axon {
             "Find in terminal" | "Paste multiple lines?" => {
                 self.terminal_submit(kind, value, w, cx)
             }
-            "Color theme" | "Font family" | "Font size" | "Cell corners" | "Terminal shell" => {
-                self.appearance(kind, value, w, cx)
-            }
+            "Icon theme" | "Color theme" | "Font family" | "Font size" | "Cell corners"
+            | "Terminal shell" => self.appearance(kind, value, w, cx),
             _ => {}
         }
         cx.notify()
@@ -460,6 +541,7 @@ impl Axon {
         {
             self.message.clear();
             match key.as_str() {
+                "v" if self.tab().is_markdown() => self.action("Markdown preview to side", w, cx),
                 "ctrl-o" | "o" => self.action("Open folder", w, cx),
                 "ctrl-i" | "i" => self.action("Show type", w, cx),
                 "ctrl-w" => self.action("Close all tabs", w, cx),
@@ -525,9 +607,16 @@ impl Axon {
             "ctrl-alt-o" => "Open folder",
             "ctrl-shift-f" => "Search in files",
             "ctrl-shift-i" => "Format",
+            "ctrl-." => "Harper suggestions",
             "ctrl-1" => "Edit",
             "ctrl-b" => "Sidebar",
             "ctrl-i" => "Inspect",
+            "ctrl-shift-v" if self.tab().is_markdown() => "Markdown preview",
+            "escape"
+                if self.tab().is_markdown() && self.tab().markdown_mode != MarkdownMode::Source =>
+            {
+                "Markdown source"
+            }
             "ctrl-shift-v" => "Visualize",
             "ctrl-enter" => "Run",
             "shift-enter" => "Advance",
@@ -685,10 +774,59 @@ impl Axon {
         .detach();
         Some(e)
     }
+    pub fn inspect_at(
+        &mut self,
+        point: Option<Point<Pixels>>,
+        call_only: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = self.tab();
+        if let Some(cell) = tab.book.cells.get(tab.current)
+            && let Some(editor) = tab.editors.get(&cell.key)
+        {
+            let state = editor.read(cx);
+            let offset = point
+                .map(|p| state.index_for_mouse_position(p).0)
+                .unwrap_or_else(|| state.cursor());
+            let selection = if call_only {
+                0..0
+            } else {
+                state.selected_range()
+            };
+            let src = cell.source();
+            let (name, context) = inspect_target(&src, offset, selection);
+            if call_only && (name == context || !context.contains(',')) {
+                // Only follow known names in a live inspector. Never evaluate a click.
+                if let Some(v) = tab.lens.vars.iter().find(|v| v["name"] == name) {
+                    if tab.lens.page == 6 && v["ml_kind"].is_string() {
+                        self.send(json!({"cmd":"ml","name":name}), cx);
+                    } else if tab.lens.page == 0
+                        && (v["shape"].is_array() || v["ml_kind"] == "model")
+                    {
+                        self.send(json!({"cmd":"inspect","name":name}), cx);
+                    }
+                }
+                return;
+            }
+            if !name.is_empty() {
+                self.send(
+                    json!({"cmd":"inspect","name":name,"context":context,"call_only":call_only}),
+                    cx,
+                );
+                return;
+            }
+        }
+        if !call_only {
+            self.prompt("Inspect", vec![], "", w, cx)
+        }
+    }
     pub fn run_indices(&mut self, indices: Vec<usize>, mode: &str, cx: &mut Context<Self>) {
         let lens = &self.tab().lens;
         let watch = if self.right
             && lens.page == 0
+            && lens.object["error"].is_null()
+            && lens.object["comparisons"].is_null()
             && lens.object["name"].is_string()
             && lens.object["name"]
                 .as_str()
@@ -703,7 +841,7 @@ impl Axon {
             if let Some(c) = self.tab().book.cells.get(i)
                 && c.kind() == "code"
             {
-                tasks.push(json!({"cmd":"run","mode":mode,"code":c.source(),"key":c.key,"refresh":self.side==3,"watch":watch,"limit":self.settings.trace_ops,"budget":self.settings.trace_mb}))
+                tasks.push(json!({"cmd":"run","mode":mode,"intent":lens.study.intent,"code":c.source(),"key":c.key,"refresh":self.side==3 || (self.right && mode=="normal"),"watch":watch,"lens_open":self.right,"limit":self.settings.trace_ops,"budget":self.settings.trace_mb}))
             }
         }
         if tasks.is_empty() {
@@ -714,6 +852,15 @@ impl Axon {
             return;
         }
         if mode != "normal" {
+            if !self.right && self.settings.theme == theme::CARBON {
+                self.side = 0;
+            }
+            self.right = true;
+            self.zen = false;
+            self.current().lens.page = 3;
+            self.current().lens.playing = false;
+        }
+        if matches!(mode, "inspect" | "visualize") {
             self.message = format!(
                 "Capture limit • {} operations per cell",
                 self.settings.trace_ops.clamp(1, 4096)
@@ -791,6 +938,11 @@ impl Axon {
                     | "Run below"
                     | "Restart and run all"
                     | "Run dependents"
+                    | "ML inspector"
+                    | "Evaluate classification"
+                    | "Evaluate probabilities"
+                    | "Evaluate regression"
+                    | "Track metrics"
                     | "Inspect run"
                     | "Visualize"
                     | "Export Python"
@@ -822,6 +974,26 @@ impl Axon {
             return;
         }
         match cmd {
+            "Harper suggestions" => self.harper_suggestions(w, cx),
+            "Markdown preview" | "Markdown preview to side" | "Markdown source" => {
+                if self.tab().is_markdown() {
+                    let mode = match cmd {
+                        "Markdown preview" => MarkdownMode::Preview,
+                        "Markdown preview to side" => MarkdownMode::Split,
+                        _ => MarkdownMode::Source,
+                    };
+                    let t = self.current();
+                    t.markdown_mode = if t.markdown_mode == mode {
+                        MarkdownMode::Source
+                    } else {
+                        mode
+                    };
+                    t.editing = false;
+                    self.focus.focus(w, cx);
+                } else {
+                    self.message = "Open a Markdown file to preview it".into();
+                }
+            }
             "Terminal"
             | "New terminal"
             | "Split terminal"
@@ -951,6 +1123,13 @@ impl Axon {
                 w,
                 cx,
             ),
+            "Icon theme" => self.prompt(
+                cmd,
+                symbols::THEMES.iter().map(|s| s.to_string()).collect(),
+                "",
+                w,
+                cx,
+            ),
             "Color theme" => self.prompt(
                 cmd,
                 theme::THEMES.iter().map(|s| s.to_string()).collect(),
@@ -1007,11 +1186,22 @@ impl Axon {
                 cx.quit()
             }
             "Plots" => self.open_plot(i, 0, w, cx),
-            "Open plotting example" => {
-                match Book::parse(include_bytes!("../examples/plots.ipynb")) {
+            "Open plotting example" | "Open ML example" => {
+                let ml = cmd == "Open ML example";
+                let source: &[u8] = if ml {
+                    include_bytes!("../examples/classical_ml.ipynb")
+                } else {
+                    include_bytes!("../examples/plots.ipynb")
+                };
+                match Book::parse(source) {
                     Ok(b) => {
                         self.add(b, None, None);
                         self.current().dirty = true;
+                        if ml {
+                            self.right = true;
+                            self.zen = false;
+                            self.current().lens.page = 6;
+                        }
                     }
                     Err(e) => self.message = e.to_string(),
                 }
@@ -1054,25 +1244,47 @@ impl Axon {
             }
             "Sidebar" => self.side = if self.side == 0 { 1 } else { 0 },
             "Minimap" => self.mini = !self.mini,
-            "Lens" => self.right = !self.right,
+            "Lens" => {
+                self.right = !self.right;
+                if self.right && self.settings.theme == theme::CARBON {
+                    self.side = 0;
+                }
+                if !self.right {
+                    self.current().lens.playing = false;
+                } else if self.tab().pid != 0 && self.tab().state == "Idle" {
+                    self.send(json!({"cmd":"variables"}), cx);
+                }
+            }
             "Zen" => self.zen = !self.zen,
             "Find" | "Replace" | "Evaluate expression" | "Search variables" | "Search graph" => {
                 self.prompt(cmd, vec![], "", w, cx)
             }
-            "Inspect" => {
-                let name = self
+            "Training intent"
+            | "Objective direction"
+            | "Prediction shape"
+            | "Optimizer scope"
+            | "Training curves"
+            | "Audit dataset"
+            | "Start new run"
+            | "Save experiment"
+            | "Load baseline" => self.training_command(cmd, w, cx),
+            "Check gradients" => self.send(json!({"cmd":"compare"}), cx),
+            "ML inspector" => {
+                let options = self
                     .tab()
-                    .editors
-                    .get(&key)
-                    .map(|e| e.read(cx).selected_text().to_string())
-                    .unwrap_or_default();
-                if name.is_empty() {
-                    self.prompt(cmd, vec![], "", w, cx)
-                } else {
-                    self.current().lens.grad = false;
-                    self.send(json!({"cmd":"inspect","name":name}), cx)
-                }
+                    .lens
+                    .vars
+                    .iter()
+                    .filter(|v| v["ml_kind"].is_string())
+                    .map(|v| lines(&v["name"]))
+                    .collect();
+                self.prompt(cmd, options, "", w, cx)
             }
+            "Evaluate classification" | "Evaluate regression" | "Evaluate probabilities" => {
+                self.prompt(cmd, vec![], "", w, cx)
+            }
+            "Compare tensors" => self.prompt(cmd, vec![], "", w, cx),
+            "Inspect" => self.inspect_at(None, false, w, cx),
             "Interrupt" => {
                 self.current().queue.clear();
                 if self.tab().tx.is_some() {
@@ -1091,7 +1303,7 @@ impl Axon {
                 }
             }
             "Run" | "Run selected" | "Run all" | "Run above" | "Run below" | "Advance"
-            | "Run insert" | "Visualize" | "Inspect run" => {
+            | "Run insert" | "Visualize" | "Inspect run" | "Track metrics" => {
                 let indices = match cmd {
                     "Run all" => 0..n,
                     "Run above" => 0..i,
@@ -1101,6 +1313,7 @@ impl Axon {
                 let mode = match cmd {
                     "Visualize" => "visualize",
                     "Inspect run" => "inspect",
+                    "Track metrics" => "metrics",
                     _ => "normal",
                 };
                 let markdown = self
@@ -1127,6 +1340,9 @@ impl Axon {
                 self.current().list.remeasure()
             }
             "Edit" => {
+                if self.tab().markdown_mode == MarkdownMode::Preview {
+                    self.current().markdown_mode = MarkdownMode::Source;
+                }
                 self.current().editing = true;
                 self.current().folds.input.remove(&key);
                 if let Some(e) = self.editor(w, cx) {
@@ -1357,5 +1573,59 @@ impl Axon {
             _ => {}
         }
         cx.notify()
+    }
+}
+
+fn inspect_target(source: &str, offset: usize, selection: std::ops::Range<usize>) -> (&str, &str) {
+    let offset = source.floor_char_boundary(offset.min(source.len()));
+    let start = source[..offset].rfind('\n').map_or(0, |i| i + 1);
+    let end = source[offset..]
+        .find('\n')
+        .map_or(source.len(), |i| offset + i);
+    let line = source[start..end].trim();
+    let chosen = if !selection.is_empty() && (selection.start..=selection.end).contains(&offset) {
+        source.get(selection).unwrap_or("").trim()
+    } else {
+        let delimiter = |c: char| !c.is_alphanumeric() && c != '_' && c != '.';
+        let a = source[..offset]
+            .rsplit(delimiter)
+            .next()
+            .unwrap_or_default()
+            .len();
+        let b = source[offset..]
+            .split(delimiter)
+            .next()
+            .unwrap_or_default()
+            .len();
+        &source[offset - a..offset + b]
+    };
+    let context = if !chosen.is_empty()
+        && line
+            .strip_prefix(chosen)
+            .is_some_and(|rest| rest.trim_start().starts_with('('))
+    {
+        line
+    } else {
+        chosen
+    };
+    (chosen, context)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inspect_target;
+    #[test]
+    fn select_identifier_or_call_on_current_line() {
+        let s = "β = 0\nverify(pred, ref.grad)\n";
+        assert_eq!(
+            inspect_target(s, 9, 0..2),
+            ("verify", "verify(pred, ref.grad)")
+        );
+        assert_eq!(
+            inspect_target(s, 13, 7..13),
+            ("verify", "verify(pred, ref.grad)")
+        );
+        assert_eq!(inspect_target(s, 22, 0..0), ("ref.grad", "ref.grad"));
+        assert_eq!(inspect_target(s, 0, 0..0), ("β", "β"));
     }
 }

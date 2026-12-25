@@ -594,6 +594,9 @@ pub fn smoke(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
                 assert!(columns > 10 && columns < 90, "split is {columns} columns");
                 let other = s.dock.current().unwrap();
                 other.input(b"ls -1\r".to_vec());
+                assert_eq!(s.settings.theme, theme::DEFAULT_THEME);
+                s.action("Color theme", w, cx);
+                s.submit(Some("Ayu Dark".into()), w, cx);
                 assert_eq!(s.settings.theme, "Ayu Dark");
                 assert_eq!(theme::palette().accent, 0xe6b450);
                 assert_eq!(view::indexed(3, theme::palette()), 0xfdb04c);

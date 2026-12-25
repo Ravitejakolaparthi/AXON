@@ -24,6 +24,7 @@ pub fn file_icon(path: &Path) -> (&'static str, u32) {
         .and_then(|x| x.to_str())
         .unwrap_or_default()
     {
+        "ipynb" if p.name == theme::CARBON => ("notebook", p.gold),
         "ipynb" => ("notebook", p.blue),
         "py" | "pyi" => ("file-code", p.gold),
         "md" | "rst" => ("book-open", p.cyan),
@@ -167,7 +168,11 @@ impl Axon {
                     .size(px(13.)),
                 )
             }))
-            .child(icon(symbol, color))
+            .child(if self.settings.icon_theme == "Symbols" && !e.link {
+                symbols::icon(&path, e.folder.then_some(expanded))
+            } else {
+                icon(symbol, color).into_any_element()
+            })
             .child(
                 label(
                     if title.is_empty() { "/".into() } else { title },
@@ -224,15 +229,12 @@ impl Axon {
         .track_scroll(&self.project.scroll)
         .flex_1()
         .min_h_0();
-        col()
+        island()
             .id("explorer")
             .track_focus(&self.project.focus)
             .h_full()
             .flex_none()
             .w(px(self.settings.left))
-            .rounded(px(13.))
-            .overflow_hidden()
-            .bg(rgb(p.side))
             .p_2()
             .gap_1()
             .child(

@@ -11,7 +11,14 @@ from pathlib import Path
 from jupyter_client.kernelspec import KernelSpecManager
 
 UV = shutil.which("uv")
-BUNDLE = ["ipykernel>=6.29", "matplotlib>=3.9", "seaborn>=0.13.2", "scipy>=1.11"]
+BUNDLE = [
+    "ipykernel>=6.29",
+    "matplotlib>=3.9",
+    "seaborn>=0.13.2",
+    "scipy>=1.11",
+    "numpy>=1.26",
+    "scikit-learn>=1.4",
+]
 PROBE = """
 import json, sys
 from importlib.metadata import distributions

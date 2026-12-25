@@ -44,6 +44,31 @@ pub fn text_bytes(book: &Book, original: Option<&[u8]>) -> Vec<u8> {
         text.into_bytes()
     }
 }
+/// A Markdown preview may read regular images below the document directory.
+/// Resolve relative to an open directory without following symlinks, including
+/// intermediate components. Never block the worker on a FIFO.
+pub fn preview_image(root: &Path, relative: &Path) -> Option<Vec<u8>> {
+    use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+    use std::io::Read;
+    const MAX: u64 = 16 * 1024 * 1024;
+    let dir = fs::File::open(root).ok()?;
+    let fd = openat2(
+        &dir,
+        relative,
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
+    )
+    .ok()?;
+    let file = fs::File::from(fd);
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX {
+        return None;
+    }
+    let mut data = Vec::new();
+    file.take(MAX + 1).read_to_end(&mut data).ok()?;
+    (data.len() as u64 <= MAX).then_some(data)
+}
 pub fn child(parent: &Path, name: &str) -> anyhow::Result<PathBuf> {
     let name = name.trim();
     ensure!(
@@ -330,6 +355,24 @@ mod tests {
         assert!(book.exists());
         relocate(&dir, &root.join("new")).unwrap();
         assert!(root.join("new/run.ipynb").exists());
+    }
+    #[test]
+    fn preview_images_stay_under_the_document_directory() {
+        use super::preview_image;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("docs");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("plot.png"), b"data").unwrap();
+        fs::write(tmp.path().join("outside.png"), b"outside").unwrap();
+        std::os::unix::fs::symlink(tmp.path(), root.join("link")).unwrap();
+        assert_eq!(
+            preview_image(&root, "./plot.png".as_ref()).unwrap(),
+            b"data"
+        );
+        for path in ["../outside.png", "link/outside.png", "."] {
+            assert!(preview_image(&root, path.as_ref()).is_none());
+        }
+        assert!(preview_image(&root, &tmp.path().join("outside.png")).is_none());
     }
     #[test]
     fn binary_and_links_are_not_followed() {

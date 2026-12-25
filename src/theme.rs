@@ -3,8 +3,9 @@ use super::*;
 use std::{borrow::Cow, cell::Cell};
 
 pub const AYU_DARK: &str = "Ayu Dark";
-pub const DEFAULT_THEME: &str = AYU_DARK;
-pub const THEMES: [&str; 4] = [AYU_DARK, "Tokyo Night", "One Dark Pro", "Nord"];
+pub const CARBON: &str = "Carbon";
+pub const DEFAULT_THEME: &str = CARBON;
+pub const THEMES: [&str; 5] = [CARBON, AYU_DARK, "Tokyo Night", "One Dark Pro", "Nord"];
 pub const FONT: &str = "JetBrains Mono";
 
 #[derive(Clone, Copy)]
@@ -31,6 +32,26 @@ pub struct Palette {
 impl Palette {
     pub fn named(name: &str) -> Self {
         match name {
+            CARBON => Self {
+                name: CARBON,
+                bg: 0x141416,
+                side: 0x1d1d1f,
+                paper: 0x202022,
+                raised: 0x292a2c,
+                border: 0x333336,
+                text: 0xe3e3e6,
+                sub: 0xa0a0a6,
+                blue: 0x7ab7df,
+                green: 0xb2ef44,
+                red: 0xf47474,
+                gold: 0xe7ae84,
+                cyan: 0x7ccebf,
+                purple: 0xc4a5cd,
+                accent: 0xeeeeef,
+                comment: 0x797b84,
+                number: 0xc7b1dc,
+                selected: 0x36373b,
+            },
             "One Dark Pro" => Self {
                 name: "One Dark Pro",
                 bg: 0x191c22,
@@ -95,11 +116,11 @@ impl Palette {
             // https://github.com/ayu-theme/ayu-colors/blob/master/themes/dark.yaml
             _ => Self {
                 name: AYU_DARK,
-                bg: 0x0b0e14,
-                side: 0x0d1017,
-                paper: 0x10141c,
-                raised: 0x161a24,
-                border: 0x262c38,
+                bg: 0x06080d,
+                side: 0x111620,
+                paper: 0x1a212e,
+                raised: 0x232c3b,
+                border: 0x374355,
                 text: 0xbfbdb6,
                 sub: 0x8b96aa,
                 blue: 0x59c2ff,
@@ -135,21 +156,49 @@ pub fn install(cx: &App) {
 }
 pub fn tokens(p: Palette) -> [(&'static str, u32); 19] {
     let ayu = p.name == AYU_DARK;
+    let carbon = p.name == CARBON;
     [
-        ("keyword", if ayu { 0xff8f40 } else { p.purple }),
-        ("string", p.green),
+        (
+            "keyword",
+            if ayu {
+                0xff8f40
+            } else if carbon {
+                p.gold
+            } else {
+                p.purple
+            },
+        ),
+        ("string", if carbon { 0x9bc492 } else { p.green }),
         ("string.escape", p.cyan),
         ("comment", p.comment),
         ("comment_doc", p.comment),
         ("number", p.number),
         ("boolean", p.number),
         ("constant", p.number),
-        ("operator", if ayu { 0xf29668 } else { p.cyan }),
-        ("constructor", if ayu { p.blue } else { p.gold }),
-        ("type", if ayu { p.blue } else { p.gold }),
+        (
+            "operator",
+            if ayu {
+                0xf29668
+            } else if carbon {
+                p.text
+            } else {
+                p.cyan
+            },
+        ),
+        ("constructor", if ayu || carbon { p.blue } else { p.gold }),
+        ("type", if ayu || carbon { p.blue } else { p.gold }),
         ("function", if ayu { p.gold } else { p.blue }),
-        ("property", p.red),
-        ("attribute", if ayu { 0xe6c08a } else { p.gold }),
+        ("property", if carbon { p.text } else { p.red }),
+        (
+            "attribute",
+            if ayu {
+                0xe6c08a
+            } else if carbon {
+                p.blue
+            } else {
+                p.gold
+            },
+        ),
         ("variable", p.text),
         ("variable.special", if ayu { 0x39bae6 } else { p.red }),
         ("punctuation", if ayu { p.text } else { p.sub }),
@@ -237,6 +286,9 @@ impl Axon {
                     return;
                 }
             }
+            "Icon theme" if symbols::THEMES.contains(&value.as_str()) => {
+                self.settings.icon_theme = value
+            }
             "Color theme" if THEMES.contains(&value.as_str()) => self.settings.theme = value,
             "Font family"
                 if value == FONT || cx.text_system().all_font_names().contains(&value) =>
@@ -277,9 +329,13 @@ mod tests {
     use super::{Palette, Settings, THEMES, hex, token_color};
 
     #[test]
-    fn ayu_is_default_for_new_and_existing_unset_profiles() {
+    fn carbon_default_and_explicit_ayu_palette() {
         let cfg: Settings = toml::from_str("font_size = 15").unwrap();
-        assert_eq!(Settings::default().theme, "Ayu Dark");
+        assert_eq!(Settings::default().theme, "Carbon");
+        assert_eq!(cfg.theme, "Carbon");
+        assert_eq!(token_color(&cfg, "function"), 0x7ab7df);
+        assert_eq!(token_color(&cfg, "keyword"), 0xe7ae84);
+        let cfg: Settings = toml::from_str("theme = 'Ayu Dark'").unwrap();
         assert_eq!(cfg.theme, "Ayu Dark");
         assert_eq!(token_color(&cfg, "keyword"), 0xff8f40);
         assert_eq!(token_color(&cfg, "function"), 0xffb454);

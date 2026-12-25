@@ -2,13 +2,13 @@
 
 **Write. Execute. Visualize. Understand.**
 
-AXON is a native Linux notebook editor for Python and PyTorch. It runs a local Jupyter kernel per active notebook. Neural Lens can record a training step, show its tensor operations and play back stored values.
+AXON is a native Linux notebook editor for Python, NumPy, scikit-learn and PyTorch. It runs a local Jupyter kernel per active notebook. Neural Lens can record a training step, show its tensor operations and play back stored values.
 
 This is an early development release. Read [the development report](PROGRESS.md) for the measured limits, compatibility and unfinished features. The [roadmap](ROADMAP.md) tracks follow-up work.
 
 ## Start from this checkout
 
-From the repository root on Linux, run the following. The setup script creates a private Python environment and fetches development dependencies. It installs CPU PyTorch by default. All scripts are executable from Fish or Bash.
+From the repository root on Linux, run the following. The setup script creates a private Python environment, fetches development dependencies and downloads a checksum-verified Harper 3.4.0 server with curl. It installs CPU PyTorch by default. All scripts are executable from Fish or Bash.
 
 ```sh
 ./scripts/setup.sh
@@ -17,30 +17,81 @@ cargo run --release -- examples/makemore.ipynb
 
 To use an existing PyTorch environment, run `env AXON_TORCH=skip ./scripts/setup.sh` and select that environment in the status bar. Plain notebooks work without torch. The Lens tests require it.
 
-The other entry points are `cargo run --release`, `./scripts/dev.sh`, `./scripts/build.sh`, and `target/release/axon /path/to/workspace`. Use one path at a time. With no argument AXON restores saved paths from the previous session. Opening a notebook does not run its cells. Treat **Run**, **Visualize**, **Inspect run**, **Run dependents** and **Evaluate expression** as local code execution. Run only notebooks and interpreters you trust.
+The other entry points are `cargo run --release`, `./scripts/dev.sh`, `./scripts/build.sh`, and `target/release/axon /path/to/workspace`. Use one path at a time. With no argument AXON restores saved paths from the previous session. Opening a notebook does not run its cells. Treat **Run**, **Visualize**, **Inspect run**, **Track metrics**, **Run dependents** and **Evaluate expression** as local code execution. Run only notebooks and interpreters you trust.
 
 ### Arch Linux prerequisites
 
 Use a current Rust toolchain with Cargo, rustfmt and Clippy, plus uv. The native build needs a C/C++ toolchain, pkg-config, Clang, fontconfig, libxcb, libxkbcommon with X11 support, Wayland and OpenSSL. Install a Vulkan loader and GPU driver. The expected Arch package names include `base-devel rust clang pkgconf uv fontconfig libxcb libxkbcommon-x11 wayland openssl vulkan-icd-loader`. Radeon users normally use `vulkan-radeon`. AXON embeds JetBrains Mono 2.304 with its SIL Open Font License. System fonts supply the interface and missing glyphs. Check [Zed GPUI](https://gpui.rs/) and the [GPUI Kit repository](https://github.com/longbridge/gpui-kit) if your distribution differs.
 
-The tested interpreter is CPython 3.13. The bridge uses jupyter_client and the selected interpreter needs ipykernel. Setup includes Pyrefly with PyTorch and NumPy shape stubs, NumPy, Matplotlib, Seaborn, SciPy and pandas. Add PyTorch to a project interpreter when needed. The setup script chooses Python 3.13 via uv. Set `AXON_PYTHON_VERSION` before first setup to request a different supported interpreter. Development dependencies live under `.venv`. No activation is required.
+The tested interpreter is CPython 3.13. The bridge uses jupyter_client and the selected interpreter needs ipykernel. Setup includes Pyrefly with PyTorch and NumPy shape stubs, NumPy, scikit-learn, Matplotlib, Seaborn, SciPy and pandas. Add PyTorch to a project interpreter when needed. The setup script chooses Python 3.13 via uv. Set `AXON_PYTHON_VERSION` before first setup to request a different supported interpreter. Development dependencies live under `.venv`. No activation is required.
 
 ### Install or use the binary bundle
 
 - `./scripts/install.sh` builds and installs under `~/.local`, including a separate virtual environment in `share/axon/venv`. Put `~/.local/bin` on your desktop session's PATH. Choose an alternate user-owned location with `PREFIX`.
 - For the **Linux archive**, extract it, enter `axon-linux-x86_64`, run `./setup-runtime.sh` once, then `./bin/axon share/axon/examples/mlp.ipynb`. The archive needs compatible Linux system libraries and uv for setup. The native program embeds the bridge sources. Keep its directory structure intact after setup.
 - The [Arch PKGBUILD](packaging/arch/PKGBUILD) builds from the checkout. Run `makepkg` inside `packaging/arch`. The package uses system Python unless `AXON_PYTHON` points to a separate bridge environment. Install it with your usual package manager. The package does not install PyTorch.
-- To uninstall a user installation, remove the AXON-specific files under the chosen prefix. These are `bin/axon`, `share/applications/axon.desktop`, `share/icons/hicolor/scalable/apps/axon.svg`, `share/licenses/axon` and `share/axon`. Save any edited example notebooks before removing that directory. For an Arch package, uninstall `axon` with your package manager. Leave `~/.config/axon` intact until any recovery files have been checked.
+- To uninstall a user installation, remove the AXON-specific files under the chosen prefix. These are `bin/axon`, `lib/axon/harper-ls`, `share/applications/axon.desktop`, `share/icons/hicolor/scalable/apps/axon.svg`, `share/licenses/axon` and `share/axon`. Save any edited example notebooks before removing that directory. For an Arch package, uninstall `axon` with your package manager. Leave `~/.config/axon` intact until any recovery files have been checked.
+
+## Explore scikit-learn and NumPy
+
+Press **Ctrl+Shift+P**, choose **Open ML example** and click **Run all**. This opens an unsaved copy of [the classical ML notebook](examples/classical_ml.ipynb). It uses synthetic data and runs locally without PyTorch. To use your own notebook, run your setup and training cells normally, then click the **Neural Lens** title to switch to **scikit-learn**. Click the title again to return to your previous Neural Lens tab.
+
+- **Inspect** or the search icon lists compatible arrays and estimators. With scikit-learn active, click a known variable in code to inspect it. **Ctrl+I** on a model opens ML directly. In the Tensor tab, use **Explore columns in ML** for a NumPy vector or matrix.
+- Choose `X_train`. Page through rows and columns, hover values and check possible shared storage. Profiles use up to 1,024 evenly spaced rows and six columns at a time. Correlations use rows that are finite across those columns. Constant columns have undefined correlations. Outlier counts use the 1.5 × IQR rule. Frequencies show up to eight common categories. In Tensor, non-finite counts for arrays over one million entries also use a sample.
+- Choose `search` to see the best parameters, cross-validation scores, variation across folds and mean fit times. Open **Best estimator** and click **project** for PCA or **classify** for coefficients. Choose `forest` for impurity-based importance. Fitted status is inferred from public learned attributes. Inspection reads stored results. It never runs fit, transform or predict.
+- The scikit-learn view marks previous results stale after a cell runs. **Refresh** reads the current kernel values. Closing or restarting the kernel clears the snapshots.
+
+| ML action | Enter these example names | What to inspect |
+| --- | --- | --- |
+| Classify | `y_test y_pred X_test` | Click a confusion matrix count for row indices and feature previews. Rows are actual classes and columns are predictions. |
+| Probabilities | `y_test p_positive X_test` | Use binary 0/1 labels and a vector of positive-class probabilities. Adjust the inclusive threshold in five percentage point steps. ROC AUC uses all scores. |
+| Regression | `actual predicted features` | Compare actual and predicted values, the residual histogram and the ten largest absolute errors. R² is undefined for constant targets. |
+
+Enter existing NumPy names separated by spaces or commas. The third name is optional. It supplies the first six feature values per row in the same order as the labels. AXON checks lengths and cannot verify row identity. Use nonempty 1D or 2D real numeric or fixed-width string arrays. Targets and predictions must each have one value per row. Evaluation covers up to one million rows, 32 MB of combined targets and predictions and 24 classes. Larger inputs require an explicit subset. Plots show at most 256 paired points. Accuracy, macro scores and error metrics use every supplied row. Undefined per-class precision, recall and F1 contribute zero.
 
 ## First recorded step
 
 1. Open a **copy** of [Makemore](examples/makemore.ipynb). Autosave includes outputs, so a run can modify the file.
 2. Select the first code cell. Click **Visualize** or press **Ctrl+Shift+V**. That executes the cell once. Prefer one training step per cell. A recording limit stops capture, while Python continues until completion or interruption.
-3. In **Flow**, click an operation, scrub, or step. **Graph** shows its recorded producers and consumers. Click **update** to examine a parameter before and after an in-place write. **Metrics** uses a scalar tensor named `loss` when available. The backward pass computes gradients. The manual update loop changes the parameters.
-4. Click the boxes icon on the left, then select `W1`. Try **Show gradient**, **Histogram**, and **Grid**. Use the axis controls for higher ranks. Select `loss` to browse its autograd dependencies. Select an identifier and press **Ctrl+I** to inspect it directly. Complex expressions require the explicit **Evaluate expression** command.
-5. For [the Sequential example](examples/mlp.ipynb), run setup normally first. Visualize the training cell, then inspect `model`. Hooks observe modules that already exist at capture start. **Inspect run** observes module activations and backward gradients. Normal execution does not install recorder hooks.
+3. In **Network → Tensor flow**, click an operation, scrub, or step. **Graph** shows its recorded producers and consumers. Click **update** to examine a parameter before and after an in-place write. **Diagnostics → Overview** shows new or changed scalar values, gradient norms, recorded layer outputs and parameter writes. Click a finding to open the operation, then its line number to return to the unchanged source when available. The backward pass computes gradients. The manual update loop changes the parameters.
+4. Use **Tensor → Choose tensor** to select `W1`. Try **Gradients**, **Histogram**, and **Grid**. Expand **Slice** for higher ranks. Select `loss` to browse its autograd dependencies. Select an identifier and press **Ctrl+I** to inspect it directly. Complex expressions require the explicit **Evaluate expression** command.
+5. For [the Sequential example](examples/mlp.ipynb), run setup normally first. Visualize the training cell, then inspect `model`. **Visualize** captures eager modules, including modules created during recording. **Inspect run** observes activations and backward gradients for modules present at capture start. Normal execution does not install recorder hooks.
 
 Other examples cover [manual BatchNorm](examples/batchnorm.ipynb), [bigram counts and plots](examples/bigram.ipynb), [convolutions](examples/cnn.ipynb), and [attention](examples/transformer.ipynb).
+
+## Using Neural Lens
+
+The **Carbon** theme has a **Code / Lens** switch in the title bar. Switching to Lens hides the file sidebar to leave room for the editor and inspector. Toggle the sidebar back on with **Ctrl+B**. Expand the inspector with the diagonal arrows, or drag the divider. A saved theme still takes precedence.
+
+- **Network → Architecture** opens the full recorded forward graph. Parallel paths, functional operations and skip connections follow observed tensor dependencies. Each layer call gets a separate column, including calls that share weights. Use **+** and **−** to zoom, drag to pan and choose **Fit** to see every branch. Expand Lens for more space. On narrow windows it expands over the editor.
+- **Play** animates forward execution and then the observed backward traversal. The arrows jump to each pass. Pause, scrub or click a layer to inspect its inputs, outputs, direct parameters and available **Gradients**. Shared input and parameter gradients include all uses of the tensor in that backward call. The recorder saves the first gradient observed for each output. An absent gradient is different from a gradient of zero.
+- Each column shows up to eight preview values. Mint and violet indicate positive and negative values, scaled within the column. A line bundle represents a tensor dependency. **Graph** lists raw producers and consumers. **Tensor flow** follows the complete event stream, including accumulation and updates. Replay uses saved values without running Python.
+- **Tensor** shows live values and stored gradients. With the tab selected and the kernel idle, click a known tensor name in code. Hover the heatmap to inspect values. A live slice reports original tensor coordinates, while a packed recording reports preview indices. Expand **Details & export** for storage information, zoom, palettes and exports.
+- **Diagnostics** groups the overview, intent checks, gradient history, experiment comparisons and data audit. Non-finite counts cover recorded outputs, which may include repeated values and intentional masks. Peak tanh saturation uses sampled values from the current trace.
+- **Visualize** runs the selected cell once with the PyTorch recorder. For the best coverage, create the model and optimizer in a preceding cell. Review flags such as possible broadcasting or parameters outside an optimizer can be intentional. A clean run does not establish that your objective is correct.
+- **Track** runs the selected cell without PyTorch hooks. Keep training and validation scores in public Python, NumPy or PyTorch scalar names. Overview plots up to 2,048 finite readings per cell and name until kernel reset. The recorder compares the namespace before and after execution. A reused constant can be skipped and a loop contributes its final values.
+- **Compare** takes two names such as `manual, activation.grad`. **Tensor → Check grads** pairs unambiguous derivative names with stored gradients, ignoring underscores. For intermediate activations call `retain_grad()` before backward. Real arrays and dense tensors must have identical shapes. Lens compares every entry using float64 with `atol=1e-8` and `rtol=1e-5` relative to the second operand. For custom tolerances, enter `actual, reference, rtol, atol` in **Compare**. Both tolerances must be finite and nonnegative. Non-finite pairs fail. Expand a difference to inspect a window around the largest error.
+- With Lens open and an idle kernel, click a simple comparison call's function name, or select the call and press **Ctrl+I**. Lens recognizes common comparison functions and some Python helpers reading a gradient. It uses live names without executing the selected call. Complex arguments, custom tolerances and function semantics are not inferred. Use **Compare** to specify operands directly.
+- Full checks copy data to the CPU and can slow down training. For long runs, prefer **Track** or trace a short step. Snapshot settings limit the recorded prefix. They do not limit temporary allocations. Existing settings are preserved.
+
+### Training intent and experiments
+
+Run model and optimizer setup normally. Choose **Visualize** on a short training cell. **Overview** lists evidence from loss operations, backward targets and optimizer steps. It can flag disagreement between a classification loss and a softmax on the same scores. An unrelated softmax on a separate branch does not establish a mismatch.
+
+Open **Neural Lens → Diagnostics → Intent**. Choose **Minimize** or **Maximize** beside a recorded, named backward target, or enter the expectations below. Names refer to public variables in the current kernel. Clear a field by submitting it empty. Use **Visualize** again to check the new expectations.
+
+| Field | Example | What Lens checks |
+| --- | --- | --- |
+| Objective direction | `max payoff` | The sign of the gradient reaching the named scalar during backward, combined with the optimizer's maximize setting. For `(-payoff).backward()`, select the original `payoff` by name. Mixed or missing evidence can leave direction unresolved. Momentum, regularization and other loss terms can change the actual update. |
+| Prediction shape | `probabilities -1 * 10` | Last axis normalized over classes, any batch size, ten classes. Use `predictions * * 3` for shape only. The output is read at cell end. A live value can predate this trace. |
+| Optimizer scope | `optimizer encoder head` | Compare the named optimizer's stepped trainable parameters with the requested module or parameter paths. Use names like `net.0` for submodules. Only one optimizer scope can be declared at a time. |
+| Training curves | `min train_error validation_error` | Pair scalars recorded by the same **Track** or **Visualize** call. Use `max` for scores where higher is better. Positive gaps mean weaker validation. Two consecutive opposing changes trigger a review. |
+
+- **Gradients** lets you step through optimizer calls. Expand a parameter to see pre-step L2 history, median and 95th percentile absolute gradient and zero percentage. Sparse COO values cover stored entries. A shift compares with the preceding 3–20 available norms. The highlighted range is a heuristic.
+- **Runs** overlays measurements by reading number. Use consistent metric, optimizer and parameter names across cells. **New run** makes the current run a temporary baseline and starts fresh measurements without resetting model weights. **Save** stores a new named JSON file under `$AXON_HOME/lens-runs` (default `~/.config/axon/lens-runs`). **Baseline** opens one for comparison. Files contain names, cell keys, expectations, scalar readings and gradient summaries. Save before restarting the kernel to keep the active run. Model checkpoints and source code are excluded.
+- **Data → Audit dataset** accepts `X`, `X y` or `X y X_valid y_valid` as space-separated variable names. Use dense real PyTorch tensors or numeric NumPy arrays with samples first. Lens scans finite rows, compares exact row identities, checks repeated inputs with conflicting targets and reports shape, count, non-finite and class coverage issues. Single integer labels are treated as classes. Overlap deserves review even when it is intentional. A permutation of unique targets can pass every check. Re-run after changing data.
+
+Run `.venv/bin/python python/evaluate_training.py` for the training and data probes, or `.venv/bin/python python/evaluate_lens.py` for the earlier numerical diagnostics. See [the measurements and limitations](PROGRESS.md#neural-lens-evaluation).
 
 ## Matplotlib and Seaborn
 
@@ -72,6 +123,16 @@ With Explorer focused, use arrows to navigate, **Enter** to open, **F2** to rena
 
 Open Python modules and UTF-8 text files up to 8 MiB beside notebooks. The workspace search checks saved text and notebook sources, skipping links and common dependency and build directories. It returns the first match on each matching line. Searches stop at 25,000 files, about 96 MiB of input or 500 results and skip files over 4 MiB. Hidden entries are configurable under **Settings → Workspace**.
 
+### Markdown files and writing tools
+
+Open a `.md`, `.markdown`, `.mdown` or `.mkd` file in Explorer. The file toolbar offers **Source**, **Split** and **Preview**. **Ctrl+Shift+V** toggles full preview. **Ctrl+K** then **V** opens a live preview on the right. **Esc** returns to source. Preview uses the current buffer, including unsaved edits. Each tab keeps its own view while open. The panes scroll independently.
+
+The native renderer supports headings, lists, tables, fenced code, equations and local PNG/JPEG images under the document directory. Remote images and symlinks are blocked. HTTP and HTTPS links open only on click. Previewing a file does not start a kernel or execute code blocks.
+
+**Harper** checks English spelling and grammar locally after a pause in typing. Select an underline and press **Ctrl+.**, or click **Harper** in the status bar. Choose a replacement marked with an arrow to apply it, or select the message alone to highlight the original. **Ctrl+Z** undoes a replacement. Turn checks off in **Settings → Editor → Writing**.
+
+AXON integrates the [Harper language server](https://writewithharper.com/docs/integrations/language-server) used by the [Zed extension](https://github.com/zed-extensions/harper). It checks the active Markdown or text file, supported source comments and notebook cells while editing. Checks cover up to 512 KiB and display the first 64 findings. For an existing checkout, `./scripts/setup-harper.sh` installs just the server for x86_64 or aarch64 Linux. Set `AXON_HARPER_LS` to an absolute executable path to override the bundled server.
+
 ## Editor
 
 | Action | Shortcut |
@@ -91,7 +152,7 @@ Open Python modules and UTF-8 text files up to 8 MiB beside notebooks. The works
 
 Click in code to type. Use **+ Code** or **Markdown** under the last cell to append a cell, or use the **+** in the selected cell's header to insert below it. Newly inserted cells take keyboard focus. Select a cell and press **Enter** to edit, or double-click a Markdown preview. The **Edit** button also opens Markdown source. Use **Preview**, **Esc** or **Ctrl+Enter** to render Markdown. **Shift+Enter** renders and advances. These Markdown shortcuts do not execute adjacent Python cells.
 
-Markdown opens in preview mode alongside saved outputs. AXON prepares nearby previews on open and reuses parsed cells while scrolling. New equations render in the background using the bridge's Matplotlib, independently of the notebook kernel. Aligned equations, basic matrices and boxed formulas are supported. Unsupported formulas fall back to source. Delete `equations-v1.json` under the AXON settings directory while AXON is closed to clear the local equation image cache, which is limited to 4 MiB. Rendering leaves notebook JSON unchanged.
+Notebook Markdown cells open in preview mode alongside saved outputs. AXON prepares nearby previews on open and reuses parsed cells while scrolling. New equations render in the background using the bridge's Matplotlib, independently of the notebook kernel. Aligned equations, basic matrices and boxed formulas are supported. Unsupported formulas fall back to source. Delete `equations-v1.json` under the AXON settings directory while AXON is closed to clear the local equation image cache, which is limited to 4 MiB. Rendering leaves notebook JSON unchanged.
 
 Drag a cell's empty header area to reorder. The command palette also exposes split, merge, duplicate, raw cells, folding, diagnostics, run ranges, script export, stripped copies, recent files, recovery, and Zen mode. Use a unique filename for Save As and exports. Existing destinations are protected.
 
@@ -105,7 +166,9 @@ Pyrefly reads code in notebook order through the target cell. It can see unsaved
 
 ### Appearance
 
-Press **Ctrl+,** or use the gear on the left rail. Expand a category to jump to a section. **Ctrl+F** filters categories and shortcuts. **Esc** clears a search first. Use **Ctrl+Shift+E** to focus the navigation pane, **↑/↓** to switch categories, **Apply** or **Ctrl+S** to save and stay open, **OK** to save and close, or **Escape** to discard changes since the last save. Under **Appearance** choose Ayu Dark, Tokyo Night, One Dark Pro or Nord from **Color Theme**. AXON defaults to [Ayu Dark](https://github.com/ayu-theme/ayu-colors/blob/master/themes/dark.yaml) unless you have saved a theme. Each preset sets the notebook chrome, Settings popup, editor syntax, terminal palette and selection colors. Choose **Syntax colors** to override individual tokens such as keywords or comments with a six-digit hex value. Clear a token's value to return to the current preset. Overrides persist across theme changes.
+Press **Ctrl+,** or use the gear on the left rail. Expand a category to jump to a section. **Ctrl+F** filters categories and shortcuts. **Esc** clears a search first. Use **Ctrl+Shift+E** to focus the navigation pane, **↑/↓** to switch categories, **Apply** or **Ctrl+S** to save and stay open, **OK** to save and close, or **Escape** to discard changes since the last save. Under **Appearance** choose Carbon, [Ayu Dark](https://github.com/ayu-theme/ayu-colors/blob/master/themes/dark.yaml), Tokyo Night, One Dark Pro or Nord from **Color Theme**. AXON defaults to Carbon unless you have saved a theme. Each preset sets the notebook chrome, Settings popup, editor syntax, terminal palette and selection colors. Choose **Syntax colors** to override individual tokens such as keywords or comments with a six-digit hex value. Clear a token's value to return to the current preset. Overrides persist across theme changes.
+
+**Icon Theme** switches Explorer and tab icons between [Symbols](https://github.com/miguelsolorio/vscode-symbols) and AXON. Symbols is the default. The embedded icons and associations come from [zed-symbols](https://github.com/sebastiandotdev/zed-symbols) 1.2.0 under the MIT license.
 
 **Font family** searches installed fonts and includes a preview. The editor and terminal share the selected family and size. JetBrains Mono ships in regular, italic, bold and bold italic. Use a monospace family to keep the terminal grid aligned. **Corner Radius** accepts 0–24 pixels. Appearance changes preview live. The Keymap page lists default shortcuts. To add custom bindings, use **Edit in settings.toml** and relaunch after saving.
 
@@ -133,8 +196,8 @@ Click inside a pane to focus it. Ctrl+C interrupts the foreground program. Right
 
 Open **Python environments** with the Python button at the top, the status bar interpreter, or **Ctrl+Shift+P → Python environment**. The heading shows the target folder. Opening the manager discovers paths without running project interpreters. Selecting a row runs that Python to read package information. Only select trusted executables and install trusted packages.
 
-1. Choose **Create with uv**, enter a fresh directory name such as `.venv` or `.venv 3.13` to request a version, and press Enter. **Create with venv** uses the selected interpreter and pip. Both include ipykernel, Matplotlib, Seaborn and SciPy. Installation needs a package index or populated caches. AXON leaves existing directories alone.
-2. To reuse an environment, select its row or enter the absolute path to its Python executable. AXON lists project environments, installed uv interpreters, common Conda paths, active environments and Python kernelspec executables. Missing dependencies appear beside their names. **Kernel + plots** installs the notebook dependencies in a writable virtual environment. After an interrupted setup, refresh and inspect the folder before retrying.
+1. Choose **Create with uv**, enter a fresh directory name such as `.venv` or `.venv 3.13` to request a version, and press Enter. **Create with venv** uses the selected interpreter and pip. Both include ipykernel, NumPy, scikit-learn, Matplotlib, Seaborn and SciPy. Installation needs a package index or populated caches. AXON leaves existing directories alone.
+2. To reuse an environment, select its row or enter the absolute path to its Python executable. AXON lists project environments, installed uv interpreters, common Conda paths, active environments and Python kernelspec executables. Missing dependencies appear beside their names. **Kernel + plots + ML** installs the notebook dependencies in a writable virtual environment. After an interrupted setup, refresh and inspect the folder before retrying.
 3. Use **Install** for space-separated names or exact pins such as `numpy pandas==3.0.0`. Filter installed packages by name. The minus button requests confirmation before uninstalling. These changes target the selected venv directly. Use the terminal for project dependency declarations, `uv add` and `uv sync`. AXON leaves `pyproject.toml` and `uv.lock` unchanged.
 4. Choose **Use for project** to switch the current tab and remember the interpreter for future tabs under this project root. Switching a running kernel requires confirmation and clears its live variables. Other open tabs keep their kernels. Open a new terminal to inherit the selected venv through PATH and VIRTUAL_ENV. Existing shells stay unchanged. Restart kernels after changing packages.
 
@@ -143,7 +206,7 @@ System Python, Conda environments and AXON's private bridge are read-only in the
 Settings, session data and recovery notebooks live under `~/.config/axon` or `AXON_HOME`. Edit the generated `settings.toml` and relaunch for other settings. Examples of accepted keys follow.
 
 ```toml
-theme = "Ayu Dark"
+theme = "Carbon"
 plot_style = "Ember"
 font_family = "JetBrains Mono"
 font_size = 14.0
@@ -154,8 +217,8 @@ scrollback = 10000
 line_height = 1.5
 wrap = false
 autosave_ms = 1800
-trace_mb = 256
-trace_ops = 384
+trace_mb = 512
+trace_ops = 2048
 minimap = 64.0
 primary = 0x8b9cff
 large_grad = 100.0

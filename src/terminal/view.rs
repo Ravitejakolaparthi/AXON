@@ -506,12 +506,9 @@ impl Axon {
                     ),
             )
             .child(
-                col()
+                island()
                     .flex_1()
                     .min_h_0()
-                    .bg(rgb(p.side))
-                    .rounded(px(13.))
-                    .overflow_hidden()
                     .child(
                         row()
                             .px_3()

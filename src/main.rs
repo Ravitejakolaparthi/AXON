@@ -2,9 +2,12 @@ mod commands;
 #[cfg(feature = "ui-smoke")]
 mod edit_smoke;
 mod environments;
+mod harper;
 mod kernel;
 mod language;
 mod math;
+#[cfg(feature = "ui-smoke")]
+mod ml_smoke;
 mod panel;
 mod plots;
 mod preferences;
@@ -15,8 +18,10 @@ mod scroll_smoke;
 #[cfg(feature = "ui-smoke")]
 mod smoke;
 mod state;
+mod symbols;
 mod terminal;
 mod theme;
+mod training;
 mod ui;
 use axon_notebook::{Book, Cell, atomic, lines};
 use gpui_kit::{
@@ -72,6 +77,7 @@ struct Axon {
     envs: environments::Manager,
     rss: String,
     pyrefly: language::Pyrefly,
+    harper: harper::Harper,
     issues: Vec<V>,
 }
 fn scan(dir: &Path) -> Vec<PathBuf> {
@@ -153,6 +159,7 @@ impl Axon {
             envs: Default::default(),
             rss: String::new(),
             pyrefly: Default::default(),
+            harper: Default::default(),
             issues: vec![],
         };
         for path in paths {
@@ -493,7 +500,8 @@ impl Axon {
                             }
                             if msg["event"] == "lens"
                                 && (msg["data"]["trace"].is_array()
-                                    || msg["data"]["object"].is_object())
+                                    || msg["data"]["object"].is_object()
+                                    || msg["data"]["ml"].is_object())
                                 && i == s.active
                             {
                                 s.right = true
@@ -687,6 +695,10 @@ fn main() {
                 #[cfg(feature = "ui-smoke")]
                 if std::env::var_os("AXON_PROJECT_TEST").is_some() {
                     project::smoke::start(view.clone(), w, cx);
+                }
+                #[cfg(feature = "ui-smoke")]
+                if std::env::var_os("AXON_ML_TEST").is_some() {
+                    ml_smoke::start(view.clone(), w, cx);
                 }
                 #[cfg(feature = "ui-smoke")]
                 if std::env::var_os("AXON_RUN_TEST").is_some() {

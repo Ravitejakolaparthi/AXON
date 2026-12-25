@@ -11,4 +11,5 @@ uv pip install --python "$envdir/bin/python" --no-deps --group python/pyproject.
 if [[ "${AXON_TORCH:-cpu}" == cpu ]]; then
     uv pip install --python "$envdir/bin/python" 'torch>=2.5' --index-url https://download.pytorch.org/whl/cpu
 fi
+./scripts/setup-harper.sh
 cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"

@@ -16,6 +16,6 @@ sed -i 's|(examples/|(share/axon/examples/|g' "$dir/README.md"
 cd target/dist
 name=axon-linux-x86_64
 tar -czf "$name.tar.gz" "$name"/{README.md,PROGRESS.md,ROADMAP.md,CONTRIBUTING.md,AGENTS.md,CHANGELOG.md,LICENSE} \
-    "$name"/{docs/architecture.md,packaging/arch/PKGBUILD,bin/axon,setup-runtime.sh} \
-    "$name"/share/{applications/axon.desktop,icons/hicolor/scalable/apps/axon.svg,licenses/axon/LICENSE,licenses/axon/OFL.txt,licenses/axon/AUTHORS.txt,licenses/axon/Alacritty-APACHE.txt} \
-    "$name"/share/axon/pyproject.toml "$name"/share/axon/examples/{batchnorm,bigram,cnn,makemore,mlp,plots,transformer}.ipynb
+    "$name"/{docs/architecture.md,packaging/arch/PKGBUILD,bin/axon,lib/axon/harper-ls,setup-runtime.sh} \
+    "$name"/share/{applications/axon.desktop,icons/hicolor/scalable/apps/axon.svg,licenses/axon/LICENSE,licenses/axon/OFL.txt,licenses/axon/AUTHORS.txt,licenses/axon/Alacritty-APACHE.txt,licenses/axon/Symbols-MIT.txt,licenses/axon/Harper-APACHE.txt} \
+    "$name"/share/axon/pyproject.toml "$name"/share/axon/examples/{batchnorm,bigram,classical_ml,cnn,makemore,mlp,plots,transformer}.ipynb

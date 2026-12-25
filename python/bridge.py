@@ -52,6 +52,9 @@ class Bridge:
                         not in (
                             "run",
                             "inspect",
+                            "compare",
+                            "audit",
+                            "ml",
                             "variables",
                             "interrupt",
                             "restart",
@@ -226,9 +229,19 @@ class Bridge:
     def lens(self, m):
         if not self.loaded:
             src = Path(__file__).with_name("lens.py").read_text()
-            self.execute(f"_axon={{'__name__':'_axon'}};exec({src!r},_axon)")
+            ml = Path(__file__).with_name("ml.py").read_text()
+            training = Path(__file__).with_name("training.py").read_text()
+            self.execute(
+                "get_ipython()._axon={'__name__':'_axon','_training':__import__('types').ModuleType('_training')}\n"
+                "get_ipython()._axon['_ml']=__import__('types').ModuleType('_ml')\n"
+                f"exec({ml!r},vars(get_ipython()._axon['_ml']))\n"
+                f"exec({training!r},vars(get_ipython()._axon['_training']))\n"
+                f"exec({src!r},get_ipython()._axon)"
+            )
             self.loaded = True
-        return self.execute(f"_axon['request'](get_ipython().user_ns,{m!r})")
+        return self.execute(
+            f"get_ipython()._axon['request'](get_ipython().user_ns,{m!r})"
+        )
 
     def plots(self, palette):
         if self.plot_style == palette:
@@ -252,7 +265,21 @@ class Bridge:
         self.cancel = False
         self.start(m["python"])
         if m["cmd"] != "run":
-            emit("lens", key=key, data=self.lens(m))
+            try:
+                data = self.lens(m)
+                if data is None and m.get("call_only"):
+                    return
+                if data is None:
+                    raise ValueError("No data returned by the kernel.")
+            except ValueError as exc:
+                if m["cmd"] == "variables":
+                    raise
+                data = {
+                    "object": {"name": m.get("name", "Comparison"), "error": str(exc)}
+                }
+            if m["cmd"] == "ml" and "object" in data:
+                data = {"ml": data["object"]}
+            emit("lens", key=key, data=data)
             return
         palette = m.get("plot_style", "ember")
         try:
@@ -260,17 +287,19 @@ class Bridge:
         except ValueError as exc:
             emit("plot_warning", message="Plot setup failed • " + str(exc))
         mode = m.get("mode", "normal")
-        tracing = mode in ("visualize", "inspect")
+        tracing = mode in ("visualize", "inspect", "metrics")
         if tracing:
             self.lens(
                 dict(
                     cmd="begin",
                     mode=mode,
-                    limit=m.get("limit", 512),
-                    budget=m.get("budget", 256),
+                    intent=m.get("intent"),
+                    limit=m.get("limit", 2048),
+                    budget=m.get("budget", 512),
                 )
             )
         emit("busy", key=key, mode=mode)
+        reply = {}
         start = time.perf_counter()
         try:
             reply = self.execute(m["code"], key)
@@ -282,7 +311,36 @@ class Bridge:
                 and self.km.is_alive()
                 and not self.dead.is_set()
             ):
-                emit("lens", key=key, data=self.lens({"cmd": "end"}))
+                try:
+                    data = self.lens(
+                        {
+                            "cmd": "end",
+                            "code": m["code"],
+                            "ok": reply.get("status") == "ok",
+                        }
+                    )
+                    if not data:
+                        raise ValueError("The kernel did not return recording data.")
+                    if reply.get("status") != "ok":
+                        data["failure"] = (
+                            reply.get("ename", "Interrupted")
+                            + " "
+                            + reply.get("evalue", "")
+                        )
+                    emit("lens", key=key, data=data)
+                except ValueError as exc:
+                    emit("lens", key=key, data={"trace": [], "failure": str(exc)})
+        if mode == "normal" and m.get("lens_open") and reply["status"] != "ok":
+            emit(
+                "lens",
+                key=key,
+                data={
+                    "object": {
+                        "name": reply.get("ename", "Execution stopped"),
+                        "error": reply.get("evalue", "Check the cell output."),
+                    }
+                },
+            )
         emit(
             "done",
             key=key,
@@ -290,11 +348,20 @@ class Bridge:
             status=reply["status"],
             seconds=duration,
         )
-        if not self.cancel and m.get("watch") and mode == "normal":
+        if (
+            not self.cancel
+            and m.get("lens_open")
+            and mode == "normal"
+            and reply["status"] == "ok"
+        ):
             try:
-                emit("lens", key=key, data=self.lens({"cmd": "inspect", **m["watch"]}))
-            except ValueError:
-                pass
+                data = self.lens(
+                    {"cmd": "watch", "code": m["code"], "watch": m.get("watch")}
+                )
+            except ValueError as exc:
+                data = {"object": {"name": "Watch", "error": str(exc)}}
+            if data:
+                emit("lens", key=key, data=data)
         if not self.cancel and m.get("refresh"):
             emit("lens", key=key, data=self.lens({"cmd": "variables"}))
 

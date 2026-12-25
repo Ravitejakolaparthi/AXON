@@ -9,6 +9,9 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
 }
 
 async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
+    if std::env::var_os("AXON_WRITING_TEST").is_some() {
+        return writing(view, cx).await;
+    }
     if let Some(path) = std::env::var_os("AXON_CHOOSER_DIR") {
         let path = PathBuf::from(path);
         let wait = Duration::from_millis(800);
@@ -253,6 +256,159 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
             assert_eq!(s.project.roots, vec![root]);
         });
         eprintln!("AXON PROJECT PASS");
+        cx.quit();
+    })
+    .unwrap();
+}
+
+async fn writing(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
+    let wait = Duration::from_millis(300);
+    cx.background_executor().timer(wait).await;
+    cx.update(|w, cx| {
+        assert_eq!(view.read(cx).settings.icon_theme, "Symbols");
+        assert!(view.read(cx).tab().is_markdown());
+        key("ctrl-k", w, cx);
+        key("v", w, cx);
+        assert_eq!(view.read(cx).tab().markdown_mode, MarkdownMode::Split);
+    })
+    .unwrap();
+    for _ in 0..40 {
+        cx.background_executor()
+            .timer(Duration::from_millis(120))
+            .await;
+        if cx
+            .update(|_, cx| view.read(cx).harper_status().as_deref() == Some("Harper  1"))
+            .unwrap()
+        {
+            break;
+        }
+    }
+    cx.update(|w, cx| {
+        let s = view.read(cx);
+        let t = s.tab();
+        let e = t.editors[&t.book.cells[0].key].read(cx);
+        let v = t.document_preview.as_ref().unwrap().state.read(cx);
+        eprintln!(
+            "Writing preview {:?}, source {:?}, status {:?}",
+            v.bounds(),
+            e.input_bounds(),
+            s.harper_status()
+        );
+        assert!(v.bounds().size.width > px(100.) && v.bounds().size.height > px(100.));
+        assert!(v.bounds().left() >= e.input_bounds().right() - px(2.));
+        assert!(v.rendered_text().as_str().contains("Notes"));
+        assert!(!v.rendered_text().as_str().contains("# Notes"));
+        let issue = e.diagnostics().unwrap().iter().next().unwrap();
+        assert_eq!(e.text().slice(issue.range.clone()).to_string(), "sentnce");
+        assert!(!t.dirty && t.tx.is_none());
+        key("ctrl-.", w, cx);
+        assert_eq!(
+            view.read(cx).dialog.as_ref().unwrap().kind,
+            "Harper suggestions"
+        );
+        assert!(view.read(cx).choices(cx)[0].contains("→  sentence "));
+        key("enter", w, cx);
+    })
+    .unwrap();
+    cx.background_executor().timer(wait).await;
+    cx.update(|w, cx| {
+        let t = view.read(cx).tab();
+        assert!(t.book.cells[0].source().contains("a sentence."));
+        assert!(
+            t.document_preview
+                .as_ref()
+                .unwrap()
+                .state
+                .read(cx)
+                .rendered_text()
+                .as_str()
+                .contains("a sentence.")
+        );
+        assert!(t.dirty);
+        key("ctrl-z", w, cx);
+    })
+    .unwrap();
+    cx.background_executor().timer(wait).await;
+    cx.update(|w, cx| {
+        assert!(
+            view.read(cx).tab().book.cells[0]
+                .source()
+                .contains("a sentnce.")
+        );
+        key("ctrl-shift-v", w, cx);
+        assert_eq!(view.read(cx).tab().markdown_mode, MarkdownMode::Preview);
+    })
+    .unwrap();
+    cx.background_executor().timer(wait).await;
+    cx.update(|w, cx| {
+        let t = view.read(cx).tab();
+        assert!(
+            !t.editors[&t.book.cells[0].key]
+                .focus_handle(cx)
+                .is_focused(w)
+        );
+        key("x", w, cx);
+        key("ctrl-shift-v", w, cx);
+        assert_eq!(view.read(cx).tab().markdown_mode, MarkdownMode::Source);
+    })
+    .unwrap();
+    cx.background_executor().timer(wait).await;
+    cx.update(|w, cx| {
+        let t = view.read(cx).tab();
+        assert!(!t.book.cells[0].source().contains('x'));
+        assert!(t.tx.is_none());
+        assert!(
+            t.editors[&t.book.cells[0].key]
+                .focus_handle(cx)
+                .is_focused(w)
+        );
+        view.update(cx, |s, cx| {
+            let mut book = Book::default();
+            book.cells = vec![Cell::new("markdown", "This is a sentnce.")];
+            s.add(book, None, None);
+            cx.notify();
+        });
+    })
+    .unwrap();
+    cx.background_executor().timer(wait).await;
+    cx.update(|w, cx| view.update(cx, |s, cx| s.action("Edit", w, cx)))
+        .unwrap();
+    cx.background_executor()
+        .timer(Duration::from_millis(1050))
+        .await;
+    cx.update(|w, cx| {
+        assert_eq!(view.read(cx).harper_status().as_deref(), Some("Harper  1"));
+        key("ctrl-.", w, cx);
+        key("enter", w, cx);
+    })
+    .unwrap();
+    cx.background_executor().timer(wait).await;
+    cx.update(|w, cx| {
+        let t = view.read(cx).tab();
+        assert_eq!(t.book.cells[0].source(), "This is a sentence.");
+        assert!(t.tx.is_none());
+        view.update(cx, |s, cx| {
+            s.show_settings(false, w, cx);
+            s.appearance("Icon theme", "AXON".into(), w, cx);
+            s.adjust("Harper", 1, w, cx);
+            s.finish_settings("OK", w, cx);
+            assert!(!Settings::load().harper);
+            assert_eq!(Settings::load().icon_theme, "AXON");
+        });
+    })
+    .unwrap();
+    cx.background_executor().timer(wait).await;
+    cx.update(|_, cx| {
+        let t = view.read(cx).tab();
+        assert!(view.read(cx).harper_status().is_none());
+        assert!(
+            t.editors[&t.book.cells[0].key]
+                .read(cx)
+                .diagnostics()
+                .unwrap()
+                .is_empty()
+        );
+        eprintln!("AXON WRITING PASS");
         cx.quit();
     })
     .unwrap();

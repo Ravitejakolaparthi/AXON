@@ -6,12 +6,13 @@ pkgdesc='Native deep learning notebook IDE'
 arch=('x86_64')
 license=('MIT' 'OFL-1.1' 'Apache-2.0')
 depends=('gcc-libs' 'glibc' 'fontconfig' 'libxcb' 'libxkbcommon-x11' 'wayland' 'vulkan-icd-loader' 'python' 'python-jupyter-client' 'python-ipykernel' 'python-numpy' 'python-jedi')
-makedepends=('uv' 'cargo' 'clang' 'pkgconf')
-optdepends=('uv: environment creation and package management' 'python-seaborn: statistical plots' 'python-scipy: statistical functions' 'glib2: move files to Trash' 'xdg-desktop-portal: desktop file chooser with matching backend' 'python-matplotlib: equations and plots' 'python-pytorch: Neural Lens tracing' 'ruff: Python lint and formatting')
+makedepends=('curl' 'uv' 'cargo' 'clang' 'pkgconf')
+optdepends=('uv: environment creation and package management' 'python-seaborn: statistical plots' 'python-scipy: statistical functions' 'python-scikit-learn: classical ML models' 'glib2: move files to Trash' 'xdg-desktop-portal: desktop file chooser with matching backend' 'python-matplotlib: equations and plots' 'python-pytorch: Neural Lens tracing' 'ruff: Python lint and formatting')
 options=('!lto' '!debug')
 build() {
     cd "$startdir/../.."
     uv pip install --python /usr/bin/python --target "$srcdir/pyrefly" --no-deps --group python/pyproject.toml:pyrefly
+    ./scripts/setup-harper.sh
     if [[ "${AXON_PREBUILT:-0}" == 1 ]]; then return; fi
     ./scripts/build.sh
 }

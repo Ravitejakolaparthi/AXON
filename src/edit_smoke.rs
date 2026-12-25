@@ -6,7 +6,7 @@ fn click(view: &Entity<Axon>, w: &mut Window, cx: &mut App, cell: usize, count: 
     let position = point(bounds.center().x, bounds.top() + px(69.));
     click_at(position, count, w, cx);
 }
-fn click_at(position: Point<Pixels>, count: usize, w: &mut Window, cx: &mut App) {
+pub(crate) fn click_at(position: Point<Pixels>, count: usize, w: &mut Window, cx: &mut App) {
     w.dispatch_event(
         MouseMoveEvent {
             position,
@@ -404,7 +404,7 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     cx.background_executor().timer(delay(1400)).await;
     cx.update(|w, cx| {
         view.update(cx, |s, cx| {
-            assert_eq!(theme::palette().name, "Ayu Dark");
+            assert_eq!(theme::palette().name, theme::DEFAULT_THEME);
             s.action("Color theme", w, cx);
             s.submit(Some("Nord".into()), w, cx);
             assert!(s.prefs.is_some());
@@ -427,8 +427,8 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     key("escape", cx).await;
     cx.update(|_, cx| {
         assert!(view.read(cx).prefs.is_none());
-        assert_eq!(theme::palette().name, "Ayu Dark");
-        assert_eq!(Settings::load().theme, "Ayu Dark");
+        assert_eq!(theme::palette().name, theme::DEFAULT_THEME);
+        assert_eq!(Settings::load().theme, theme::DEFAULT_THEME);
         eprintln!("AXON EDIT PASS");
         cx.quit()
     })

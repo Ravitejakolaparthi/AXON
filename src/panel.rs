@@ -1,5 +1,10 @@
 //! Replay reads only recorded JSON. It never sends an execution request.
 use super::*;
+mod ml;
+mod network;
+pub use network::Connections;
+mod report;
+mod training_view;
 use std::fmt::Write;
 use ui::*;
 
@@ -29,6 +34,33 @@ fn fmt(v: &V) -> String {
         _ => v.to_string(),
     }
 }
+fn segment() -> Div {
+    row()
+        .gap(px(2.))
+        .rounded(px(7.))
+        .bg(rgb(palette().bg))
+        .p(px(3.))
+        .border_1()
+        .border_color(rgb(palette().border))
+}
+fn option(id: String, name: &'static str, selected: bool) -> Stateful<Div> {
+    hit(id)
+        .flex_1()
+        .justify_center()
+        .px_0()
+        .rounded(px(5.))
+        .text_size(px(11.))
+        .whitespace_nowrap()
+        .child(label(
+            name,
+            if selected {
+                palette().text
+            } else {
+                palette().sub
+            },
+        ))
+        .when(selected, |r| r.bg(rgb(palette().raised)))
+}
 fn statistic(k: &str, v: &V) -> Div {
     row()
         .justify_between()
@@ -46,8 +78,8 @@ fn heat(x: f64, scale: usize) -> u32 {
     let rgb = match scale {
         1 => [139., 156., 255.],
         2 => [93., 214., 160.],
-        _ if x < 0. => [231., 113., 152.],
-        _ => [86., 200., 216.],
+        _ if x < 0. => [147., 130., 245.],
+        _ => [85., 212., 188.],
     };
     rgb.iter().fold(0, |n, c| {
         n * 256 + (26. + (c - 26.) * x.abs().clamp(0., 1.).sqrt()) as u32
@@ -55,8 +87,9 @@ fn heat(x: f64, scale: usize) -> u32 {
 }
 fn svg(body: &str, height: usize) -> String {
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="640" height="{}" viewBox="0 0 320 {height}"><rect width="320" height="{height}" fill="#101218"/>{body}</svg>"##,
-        height * 2
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="640" height="{}" viewBox="0 0 320 {height}"><rect width="320" height="{height}" fill="#{:06x}"/>{body}</svg>"##,
+        height * 2,
+        palette().bg
     )
 }
 fn show_svg(data: String, h: f32) -> AnyElement {
@@ -242,11 +275,29 @@ fn formula(op: &str) -> &'static str {
 }
 fn operands(e: &V) -> Vec<(String, &V)> {
     let mut sources = vec![("Output".to_owned(), &e["output"])];
+    for (i, v) in e["extra_outputs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        sources.push((format!("Output {}", i + 2), v))
+    }
     if let Some(inputs) = e["operands"].as_array() {
         for (i, t) in inputs.iter().enumerate() {
             sources.push((format!("Input {}", i + 1), t))
         }
     }
+    if let Some(params) = e["parameters"].as_object() {
+        for (name, v) in params {
+            sources.push((name.clone(), v));
+        }
+    }
+    let grads = sources
+        .iter()
+        .filter_map(|(name, v)| v.get("gradient_snapshot").map(|g| (format!("∂ {name}"), g)))
+        .collect::<Vec<_>>();
+    sources.extend(grads);
     for k in [
         "before",
         "gradient",
@@ -312,10 +363,33 @@ fn graph_svg(l: &Lens) -> String {
     svg(&body, (end - start) * 36)
 }
 impl Lens {
+    pub fn open_ml(&mut self) {
+        if self.page != 6 {
+            self.before_ml = Some(self.page);
+            self.page = 6;
+        }
+        self.playing = false;
+    }
+
+    pub fn network_tab(&self) -> usize {
+        match self.network_page {
+            1 | 2 => self.network_page,
+            _ => 5,
+        }
+    }
+
     pub fn step_to(&mut self, target: usize) {
         self.playing = false;
         self.step = target.min(self.trace.len().saturating_sub(1));
         self.operand = 0;
+        self.progress = 0.;
+        self.graph_center = None;
+        self.frame = self
+            .links
+            .frames
+            .iter()
+            .position(|f| f.step == self.step)
+            .unwrap_or(0);
     }
 }
 impl Axon {
@@ -325,7 +399,13 @@ impl Axon {
             graph_svg(l)
         } else {
             let v = if l.page == 0 {
-                &l.object
+                if let Some(i) = l.selected
+                    && l.object["comparisons"].is_array()
+                {
+                    &l.object["comparisons"][i]["difference"]
+                } else {
+                    &l.object
+                }
             } else if let Some(event) = l.trace.get(l.step) {
                 operands(event)
                     .get(l.operand)
@@ -373,39 +453,50 @@ impl Axon {
         let t = self.current();
         let id = t.id;
         let l = &mut t.lens;
-        l.playing = !l.playing;
-        if !l.playing {
+        l.playback_id = l.playback_id.wrapping_add(1);
+        let token = l.playback_id;
+        if l.playing {
+            l.playing = false;
             return;
         }
-        if l.step + 1 >= l.trace.len() {
-            l.step = 0
+        let (cursor, count) = l.cursor();
+        if cursor + 1 >= count {
+            l.seek(0);
         }
+        l.playing = true;
         cx.spawn(async move |weak, cx| {
+            let mut last = Instant::now();
             loop {
-                let Ok(Some(speed)) = weak.update(cx, |s, _| {
-                    s.tabs
-                        .iter()
-                        .find(|t| t.id == id && t.lens.playing)
-                        .map(|t| t.lens.speed)
-                }) else {
-                    break;
-                };
                 cx.background_executor()
-                    .timer(Duration::from_millis(1800 >> speed))
+                    .timer(Duration::from_millis(16))
                     .await;
                 if weak
                     .update(cx, |s, cx| {
-                        let Some(t) = s.tabs.iter_mut().find(|t| t.id == id && t.lens.playing)
+                        let Some(t) = s
+                            .tabs
+                            .iter_mut()
+                            .find(|t| t.id == id && t.lens.playing && t.lens.playback_id == token)
                         else {
                             return false;
                         };
-                        if t.lens.step + 1 < t.lens.trace.len() {
-                            t.lens.step += 1
-                        } else {
-                            t.lens.playing = false
+                        let l = &mut t.lens;
+                        let elapsed = last.elapsed().as_secs_f32();
+                        last = Instant::now();
+                        l.progress += elapsed * 1000. / (1800 >> l.speed) as f32;
+                        if l.progress >= 1. {
+                            let (i, n) = l.cursor();
+                            if i + 1 < n {
+                                l.seek(i + 1);
+                                l.playing = true;
+                            } else {
+                                l.playing = false;
+                                l.progress = 0.;
+                            }
+                            cx.notify();
+                        } else if l.architecture() {
+                            cx.notify();
                         }
-                        cx.notify();
-                        t.lens.playing
+                        l.playing
                     })
                     .ok()
                     != Some(true)
@@ -418,9 +509,16 @@ impl Axon {
     }
     fn timeline(&self, cx: &Context<Self>) -> Div {
         let l = &self.tab().lens;
-        let n = l.trace.len();
-        let mut controls = row().justify_between();
-        for (i, name) in [
+        let (position, n) = l.cursor();
+        let e = &l.trace[l.step];
+        let p = palette();
+        let tint = if l.reverse_port().is_some() {
+            p.purple
+        } else {
+            color(&lines(&e["phase"]))
+        };
+        let mut controls = row().py_1().justify_center().gap_1();
+        for (idx, name) in [
             "skip-back",
             "chevron-left",
             if l.playing { "pause" } else { "play" },
@@ -431,89 +529,167 @@ impl Axon {
         .enumerate()
         {
             controls = controls.child(
-                hit(format!("replay-{i}"))
-                    .child(icon(
-                        name,
-                        if i == 2 {
-                            palette().green
-                        } else {
-                            palette().text
-                        },
-                    ))
+                row()
+                    .id(SharedString::from(format!("replay-{idx}")))
+                    .cursor_pointer()
+                    .hover(move |r| r.bg(rgb(if idx == 2 { p.cyan } else { p.raised })))
+                    .size(px(28.))
+                    .p_0()
+                    .justify_center()
+                    .rounded_full()
+                    .when(idx == 2, |c| c.bg(rgb(p.purple)))
+                    .child(icon(name, if idx == 2 { p.bg } else { p.sub }))
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        if i == 2 {
+                        if idx == 2 {
                             s.play(cx)
                         } else {
                             let l = &mut s.current().lens;
-                            l.playing = false;
-                            l.step_to(match i {
+                            l.seek(match idx {
                                 0 => 0,
-                                1 => l.step.saturating_sub(1),
-                                3 => (l.step + 1).min(n - 1),
+                                1 => position.saturating_sub(1),
+                                3 => position + 1,
                                 _ => n - 1,
-                            })
+                            });
                         }
                         cx.notify()
                     })),
-            )
+            );
         }
-        controls = controls.child(hit("speed").child(SPEEDS[l.speed]).on_click(cx.listener(
-            |s, _, _, cx| {
-                let l = &mut s.current().lens;
-                l.speed = (l.speed + 1) % SPEEDS.len();
-                cx.notify()
-            },
-        )));
-        let mut bar = row().gap_0().h(px(17.)).w_full();
-        let steps = n.min(80);
+        controls = controls.child(
+            hit("speed")
+                .child(SPEEDS[l.speed])
+                .text_color(rgb(p.sub))
+                .on_click(cx.listener(|s, _, _, cx| {
+                    let l = &mut s.current().lens;
+                    l.speed = (l.speed + 1) % SPEEDS.len();
+                    cx.notify()
+                })),
+        );
+        let steps = n.min(120);
+        let cursor = position * (steps - 1) / (n - 1).max(1);
+        let mut bar = row().w_full().h(px(17.)).gap_0();
         for j in 0..steps {
             let idx = j * (n - 1) / (steps - 1).max(1);
-            let phase = lines(&l.trace[idx]["phase"]);
             bar = bar.child(
                 div()
                     .id(("bar", j))
                     .flex_1()
-                    .h(px(if j == l.step * (steps - 1) / (n - 1).max(1) {
-                        16.
-                    } else {
-                        6.
-                    }))
+                    .h(px(16.))
+                    .flex()
+                    .items_center()
                     .cursor_pointer()
-                    .bg(rgb(color(&phase)))
+                    .child(div().h(px(4.)).w_full().bg(rgb(if j <= cursor {
+                        p.purple
+                    } else {
+                        p.border
+                    })))
+                    .when(j == cursor, |d| {
+                        d.relative().child(
+                            div()
+                                .absolute()
+                                .left(px(-3.))
+                                .rounded_full()
+                                .size(px(10.))
+                                .bg(rgb(p.purple)),
+                        )
+                    })
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |s, _, _, cx| {
-                            let l = &mut s.current().lens;
-                            l.step_to(idx);
-                            l.playing = false;
+                            s.current().lens.seek(idx);
                             cx.notify()
                         }),
                     )
                     .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
-                        if e.pressed_button.is_some() {
-                            let l = &mut s.current().lens;
-                            l.step_to(idx);
-                            l.playing = false;
+                        if e.pressed_button == Some(MouseButton::Left) {
+                            s.current().lens.seek(idx);
                             cx.notify()
                         }
                     })),
-            )
+            );
         }
-        let mut jumps = row().flex_wrap();
-        for phase in PHASES {
-            if let Some(index) = l.trace.iter().position(|v| v["phase"] == phase) {
-                jumps = jumps.child(self.node(index, phase.to_string(), cx))
+        let mut jumps = row().justify_between().flex_wrap();
+        if l.architecture() {
+            for (reverse, text, color) in
+                [(false, "Forward →", p.cyan), (true, "← Backward", p.purple)]
+            {
+                if let Some(target) = l
+                    .links
+                    .frames
+                    .iter()
+                    .position(|f| f.gradient.is_some() == reverse)
+                {
+                    jumps = jumps.child(
+                        hit(format!("pass-{text}"))
+                            .text_size(px(11.))
+                            .text_color(rgb(color))
+                            .child(text)
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.current().lens.seek(target);
+                                cx.notify()
+                            })),
+                    );
+                } else {
+                    jumps = jumps.child(label("No gradients recorded", p.sub).text_size(px(10.)))
+                }
+            }
+        } else {
+            for phase in PHASES {
+                if let Some(index) = l.trace.iter().position(|v| v["phase"] == phase) {
+                    let text = match phase {
+                        "forward" => "Forward",
+                        "backward" => "Backward",
+                        "layer" => "Layers",
+                        "update" => "Update",
+                        _ => "Accum.",
+                    };
+                    jumps = jumps.child(
+                        self.node(index, text.into(), cx)
+                            .px_1()
+                            .py(px(1.))
+                            .text_size(px(10.)),
+                    );
+                }
             }
         }
-        col()
-            .gap_1()
-            .child(label(
-                format!("RECORDED     {} / {n}", l.step + 1),
-                palette().sub,
-            ))
-            .child(controls)
-            .child(bar)
-            .child(jumps)
+        let name = if e["phase"] == "layer" {
+            lines(&e["module_type"])
+        } else {
+            lines(&e["name"])
+        };
+        let op = lines(&e["op"]);
+        col().child(controls).child(
+            col()
+                .px_2()
+                .py_2()
+                .gap_1()
+                .border_t_1()
+                .border_color(rgb(p.border))
+                .bg(rgb(p.paper))
+                .child(
+                    row()
+                        .justify_between()
+                        .child(
+                            label(
+                                if name.is_empty() {
+                                    op
+                                } else {
+                                    format!("{op}  ·  {name}")
+                                },
+                                tint,
+                            )
+                            .flex_1()
+                            .truncate(),
+                        )
+                        .child(
+                            label(fmt(&e["output"]["shape"]), p.sub)
+                                .text_size(px(11.))
+                                .truncate(),
+                        ),
+                )
+                .child(bar)
+                .child(jumps),
+        )
     }
     fn node(&self, index: usize, text: String, cx: &Context<Self>) -> Stateful<Div> {
         let l = &self.tab().lens;
@@ -530,33 +706,79 @@ impl Axon {
     }
     fn tensor_view(&self, v: &V, cx: &Context<Self>) -> Div {
         let l = &self.tab().lens;
+        let p = palette();
         let mut area = col().gap_1();
         if v.is_null() {
             return area;
         }
+        if !v["shape"].is_array() {
+            return area;
+        }
         area = area.child(
             row()
-                .child(label(fmt(&v["shape"]), palette().cyan))
-                .child(label(fmt(&v["dtype"]), palette().sub))
-                .child(label(fmt(&v["device"]), palette().sub)),
+                .gap_2()
+                .flex_wrap()
+                .child(
+                    label(fmt(&v["shape"]), p.text)
+                        .text_size(px(11.))
+                        .bg(rgb(p.raised))
+                        .rounded_md()
+                        .px_2()
+                        .py(px(2.)),
+                )
+                .child(label(
+                    lines(&v["dtype"]).trim_start_matches("torch.").to_string(),
+                    p.sub,
+                ))
+                .child(label(lines(&v["device"]), p.sub))
+                .when(v["sampled"] == true, |r| {
+                    r.child(
+                        label(
+                            format!("Sample · {}/{}", v["samples"], v["elements"]),
+                            p.sub,
+                        )
+                        .text_size(px(10.)),
+                    )
+                })
+                .when(v["projection"].is_string(), |r| {
+                    r.child(label(lines(&v["projection"]), p.gold))
+                }),
         );
-        if v["sampled"] == true {
-            area = area.child(label(
-                format!("Sampled • {} of {}", v["samples"], v["elements"]),
-                palette().gold,
-            ))
-        }
         if v["notice"].is_string() {
-            area = area.child(label(lines(&v["notice"]), palette().gold))
+            area = area.child(label(lines(&v["notice"]), p.gold))
+        }
+        if v["counts_sampled"] == true {
+            area = area.child(label("Non-finite counts cover the sample only.", p.gold));
+        }
+        if v["first_invalid"].is_array() {
+            area = area.child(label(
+                format!("First non-finite value at {}", fmt(&v["first_invalid"])),
+                p.red,
+            ));
+        }
+        if v["elements"].as_u64().is_some_and(|n| n > 1) {
+            for pair in [
+                [("Mean", "mean"), ("Std", "std")],
+                [("Min", "min"), ("Max", "max")],
+            ] {
+                if l.page != 0 && pair[0].1 == "min" {
+                    continue;
+                }
+                let mut props = row().gap_3().text_size(px(11.));
+                for (name, key) in pair {
+                    props = props.child(statistic(name, &v[key]).flex_1().min_w_0());
+                }
+                area = area.child(props);
+            }
         }
         if v["values"].is_array() {
             let rank = v["rank"].as_u64().unwrap_or(0);
             if rank == 0 {
                 area = area.child(label(fmt(&v["values"][0]), palette().cyan).text_size(px(23.)))
             } else {
-                let mut views = row().flex_wrap();
+                let mut views = segment();
                 for (i, text) in [
-                    if rank >= 2 { "Matrix" } else { "Bars" },
+                    if rank >= 2 { "Heatmap" } else { "Bars" },
                     "Line",
                     "Histogram",
                     "Grid",
@@ -564,19 +786,12 @@ impl Axon {
                 .iter()
                 .enumerate()
                 {
-                    views = views.child(
-                        hit(format!("view-{i}"))
-                            .text_color(rgb(if i == l.view {
-                                palette().blue
-                            } else {
-                                palette().sub
-                            }))
-                            .child(*text)
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.current().lens.view = i;
-                                cx.notify()
-                            })),
-                    )
+                    views = views.child(option(format!("view-{i}"), text, i == l.view).on_click(
+                        cx.listener(move |s, _, _, cx| {
+                            s.current().lens.view = i;
+                            cx.notify()
+                        }),
+                    ));
                 }
                 area = area.child(views);
                 if (rank >= 2 && l.view == 0) || l.view == 3 {
@@ -586,7 +801,7 @@ impl Axon {
                     let unit = if l.view == 3 {
                         62.
                     } else {
-                        ((self.settings.right - 48.) / n as f32).clamp(6., 42.)
+                        ((self.settings.right - 48.) / n as f32 - 1.).clamp(5., 42.)
                     } * l.zoom;
                     let max = vals
                         .iter()
@@ -597,13 +812,34 @@ impl Axon {
                         let mut line = row().gap(px(1.)).flex_none();
                         for (j, x) in chunk.iter().enumerate() {
                             let value = fmt(x);
-                            let tip = format!("Preview [{}]   {value}", r * n + j);
+                            let tip = if v["grid"].is_array() {
+                                let axes = v["axes"].as_array().unwrap();
+                                let mut pos = vec![0; axes.len()];
+                                for (i, a) in axes.iter().enumerate() {
+                                    pos[a.as_u64().unwrap() as usize] =
+                                        v["indices"][i].as_u64().unwrap_or(0) as usize;
+                                }
+                                pos[axes[axes.len() - 2].as_u64().unwrap() as usize] += r;
+                                pos[axes[axes.len() - 1].as_u64().unwrap() as usize] += j;
+                                format!("{pos:?}   {value}")
+                            } else {
+                                format!("Preview [{}]   {value}", r * n + j)
+                            };
                             line = line.child(
                                 div()
                                     .id(("val", r * n + j))
                                     .flex_none()
-                                    .w(px(unit))
-                                    .h(px(unit.min(26.)))
+                                    .when(l.zoom == 1. && l.view != 3, |d| d.flex_1())
+                                    .when(l.zoom != 1. || l.view == 3, |d| d.w(px(unit)))
+                                    .rounded(px(1.5))
+                                    .h(px(if l.view == 3 {
+                                        unit.min(26.)
+                                    } else {
+                                        unit.min(15.).min(
+                                            (170. / vals.len().div_ceil(n).max(1) as f32).max(4.)
+                                                * l.zoom,
+                                        )
+                                    }))
                                     .bg(rgb(x
                                         .as_f64()
                                         .map(|x| heat(x / max, l.scale))
@@ -621,40 +857,125 @@ impl Axon {
                         div()
                             .id("grid")
                             .min_h(px(26.))
-                            .max_h(px(315.))
+                            .max_h(px(if l.view == 3 { 315. } else { 225. }))
                             .w_full()
                             .overflow_scroll()
                             .child(grid),
                     );
+                    if l.view == 0 {
+                        let mut strip = row().flex_1().gap_0().rounded_full().overflow_hidden();
+                        for j in 0..49 {
+                            strip = strip.child(
+                                div()
+                                    .flex_1()
+                                    .h(px(4.))
+                                    .bg(rgb(heat(j as f64 / 24. - 1., l.scale))),
+                            );
+                        }
+                        area = area.child(
+                            row()
+                                .gap_2()
+                                .text_size(px(10.))
+                                .child(label(fmt(&json!(-max)), p.sub))
+                                .child(strip)
+                                .child(label(fmt(&json!(max)), p.sub)),
+                        );
+                    }
                 } else {
                     area = area.child(show_svg(chart(v, l.view, l.scale), 125.))
                 }
-                let mut opts = row();
-                for (i, k) in ["−", "+", "Palette"].iter().enumerate() {
-                    opts = opts.child(hit(format!("plot{i}")).child(*k).on_click(cx.listener(
-                        move |s, _, _, cx| {
-                            let l = &mut s.current().lens;
-                            match i {
-                                0 => l.zoom = (l.zoom / 1.3).max(0.45),
-                                1 => l.zoom = (l.zoom * 1.3).min(4.),
-                                _ => l.scale = (l.scale + 1) % 3,
-                            }
-                            cx.notify()
-                        },
-                    )))
+                if l.view == 0
+                    && let Some(hist) = v["hist"].as_array()
+                {
+                    let peak = hist.iter().filter_map(V::as_f64).fold(1., f64::max);
+                    let mut bars = row()
+                        .gap(px(2.))
+                        .items_end()
+                        .h(px(63.))
+                        .border_b_1()
+                        .border_color(rgb(p.border));
+                    for (idx, bin) in hist.iter().enumerate() {
+                        let count = bin.as_f64().unwrap_or_default();
+                        let tip = format!("Bin {} · {} values", idx + 1, fmt(bin));
+                        bars = bars.child(
+                            div()
+                                .id(("bin", idx))
+                                .flex_1()
+                                .h(px((60. * count / peak) as f32))
+                                .rounded_t(px(2.))
+                                .bg(rgba((p.purple << 8) | 185))
+                                .hover(|d| d.bg(rgb(p.purple)))
+                                .tooltip(move |w, cx| {
+                                    component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                                }),
+                        );
+                    }
+                    area = area
+                        .child(
+                            row()
+                                .justify_between()
+                                .text_size(px(11.))
+                                .child("Distribution")
+                                .child(label(format!("{} bins", hist.len()), p.sub)),
+                        )
+                        .child(bars)
+                        .child(
+                            row()
+                                .justify_between()
+                                .text_size(px(10.))
+                                .child(label(fmt(&v["min"]), p.sub))
+                                .child(label(fmt(&v["max"]), p.sub)),
+                        );
                 }
-                area = area.child(
-                    opts.flex_wrap()
-                        .child(button("Export PNG", "", "PNG", palette().sub, cx))
-                        .child(button(
-                            "Export visualization",
-                            "download",
-                            "SVG",
-                            palette().sub,
-                            cx,
-                        )),
-                )
             }
+        }
+        area = area.child(
+            hit("details")
+                .px_0()
+                .child(icon(
+                    if l.details {
+                        "chevron-down"
+                    } else {
+                        "chevron-right"
+                    },
+                    p.sub,
+                ))
+                .child(label("Details & export", p.sub).text_size(px(11.)))
+                .on_click(cx.listener(|s, _, _, cx| {
+                    let l = &mut s.current().lens;
+                    l.details = !l.details;
+                    cx.notify()
+                })),
+        );
+        if !l.details {
+            return area;
+        }
+        if v["values"].is_array() {
+            let mut opts = row();
+            for (i, k) in ["−", "+", "Palette"].iter().enumerate() {
+                opts = opts.child(hit(format!("plot{i}")).child(*k).on_click(cx.listener(
+                    move |s, _, _, cx| {
+                        let l = &mut s.current().lens;
+                        match i {
+                            0 => l.zoom = (l.zoom / 1.3).max(0.45),
+                            1 => l.zoom = (l.zoom * 1.3).min(4.),
+                            _ => l.scale = (l.scale + 1) % 3,
+                        }
+                        cx.notify()
+                    },
+                )))
+            }
+            area = area.child(
+                opts.flex_wrap()
+                    .child(button("Export PNG", "", "PNG", palette().sub, cx))
+                    .child(button(
+                        "Export visualization",
+                        "download",
+                        "SVG",
+                        palette().sub,
+                        cx,
+                    )),
+            )
         }
         for k in [
             "rank",
@@ -681,6 +1002,7 @@ impl Axon {
             "nan",
             "pos_inf",
             "neg_inf",
+            "first_invalid",
         ] {
             if v.get(k).is_some() {
                 area = area.child(statistic(k, &v[k]))
@@ -691,13 +1013,50 @@ impl Axon {
     fn inspect_panel(&self, cx: &Context<Self>) -> Div {
         let l = &self.tab().lens;
         let o = &l.object;
-        let mut area = col().gap_1().child(button(
-            "Inspect",
-            "scan",
-            "Inspect variable",
-            palette().blue,
-            cx,
-        ));
+        let p = palette();
+        let mut area = col().gap_2().child(
+            row()
+                .flex_wrap()
+                .justify_between()
+                .child(
+                    hit("choose-tensor")
+                        .px_1()
+                        .child(icon("boxes", p.cyan))
+                        .child(label("Choose tensor", p.cyan))
+                        .child(icon("chevron-down", p.sub))
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            let options = s
+                                .tab()
+                                .lens
+                                .vars
+                                .iter()
+                                .filter(|v| v["shape"].is_array())
+                                .map(|v| lines(&v["name"]))
+                                .collect();
+                            s.prompt("Inspect", options, "", w, cx)
+                        })),
+                )
+                .child(button("Compare tensors", "", "Compare", p.sub, cx).px_1())
+                .child(button("Check gradients", "scan", "Check grads", p.sub, cx).px_1()),
+        );
+        if let Some(error) = o["error"].as_str() {
+            return area
+                .child(label(fmt(&o["name"]), palette().text))
+                .child(label(error.to_owned(), palette().red))
+                .child(button(
+                    "Variables",
+                    "boxes",
+                    "Variables",
+                    palette().cyan,
+                    cx,
+                ));
+        }
+        if let Some(checks) = o["comparisons"].as_array() {
+            if o["preview"].is_string() {
+                area = area.child(label(fmt(&o["preview"]), palette().sub))
+            }
+            return area.child(self.comparisons(checks, cx));
+        }
         if o.is_null() {
             return area
                 .child(label(
@@ -714,7 +1073,11 @@ impl Axon {
         }
         area = area.child(
             row()
-                .child(label(lines(&o["name"]), palette().cyan).text_size(px(17.)))
+                .child(
+                    label(lines(&o["name"]), palette().cyan)
+                        .text_size(px(16.))
+                        .truncate(),
+                )
                 .child(label(lines(&o["type"]), palette().sub))
                 .child(div().flex_1())
                 .child(
@@ -728,6 +1091,14 @@ impl Axon {
                         })),
                 ),
         );
+        if o["ml_kind"] == "array" {
+            area = area.child(ml::request_button(
+                "array-profile",
+                "Explore columns in ML ↗",
+                json!({"cmd":"ml","name":o["name"]}),
+                cx,
+            ));
+        }
         if let Some(layers) = o["layers"].as_array() {
             for k in ["total", "trainable", "frozen", "bytes", "gradient_bytes"] {
                 area = area.child(statistic(k, &o[k]))
@@ -800,26 +1171,52 @@ impl Axon {
                 area = area.child(label(fmt(&o["preview"]), palette().text))
             }
             if o["grad"] == true || l.grad {
-                area = area.child(
-                    hit("grad")
-                        .child(label(
-                            if l.grad {
-                                "Show value"
-                            } else {
-                                "Show gradient"
+                let mut switch = segment();
+                for (grad, name) in [(false, "Values"), (true, "Gradients")] {
+                    switch = switch.child(
+                        option(format!("grad-{grad}"), name, l.grad == grad).on_click(cx.listener(
+                            move |s, _, _, cx| {
+                                let o = &s.tab().lens.object;
+                                let mut req = json!({"cmd":"inspect","name":o["name"],"grad":grad});
+                                if o["axes"].is_array() {
+                                    req["axes"] = o["axes"].clone();
+                                    req["indices"] = o["indices"].clone()
+                                }
+                                s.send(req, cx)
                             },
-                            palette().purple,
+                        )),
+                    )
+                }
+                area = area.child(switch)
+            }
+            if o["axes"].is_array() {
+                let text = format!(
+                    "Slice   {}   ·   origin {}",
+                    fmt(&o["grid"]),
+                    fmt(&o["indices"])
+                );
+                area = area.child(
+                    hit("slices")
+                        .px_0()
+                        .child(icon(
+                            if l.slices {
+                                "chevron-down"
+                            } else {
+                                "chevron-right"
+                            },
+                            p.sub,
                         ))
+                        .child(label(text, p.sub).text_size(px(11.)).truncate())
                         .on_click(cx.listener(|s, _, _, cx| {
                             let l = &mut s.current().lens;
-                            l.grad = !l.grad;
-                            let req =
-                                json!({"cmd":"inspect","name":l.object["name"],"grad":l.grad});
-                            s.send(req, cx)
+                            l.slices = !l.slices;
+                            cx.notify()
                         })),
-                )
+                );
             }
-            if let Some(axes) = o["axes"].as_array() {
+            if l.slices
+                && let Some(axes) = o["axes"].as_array()
+            {
                 for (pos, axis) in axes.iter().enumerate() {
                     let dim = axis.as_u64().unwrap() as usize;
                     let value = o["indices"][pos].as_u64().unwrap_or(0);
@@ -865,6 +1262,7 @@ impl Axon {
                     area = area.child(r)
                 }
             }
+            area = area.child(self.tensor_view(o, cx));
             if let Some(graph) = o["graph"].as_array()
                 && let Some(current) = graph.get(l.graph_node)
             {
@@ -919,7 +1317,6 @@ impl Axon {
                     }
                 }
             }
-            area = area.child(self.tensor_view(o, cx))
         }
         if !l.pins.is_empty() {
             area = area.child(heading("PINNED SNAPSHOTS"));
@@ -938,247 +1335,210 @@ impl Axon {
         }
         area
     }
-    fn trace_panel(&self, cx: &Context<Self>) -> Div {
-        let l = &self.tab().lens;
-        let mut area = col().gap_1();
-        let Some(e) = l.trace.get(l.step) else {
-            return area.child(label("Visualize one code cell to record PyTorch operations. Recording is bounded by the configured limits.",palette().sub)).child(button("Visualize","workflow","Visualize selected",palette().cyan,cx));
-        };
-        area = area.child(self.timeline(cx)).child(button(
-            "Search graph",
-            "search",
-            "Find operation",
-            palette().sub,
-            cx,
-        ));
-        if !l.notice.is_empty() {
-            area = area.child(label(l.notice.clone(), palette().gold))
+    pub fn lens_width(&self, viewport: f32) -> f32 {
+        if self.tab().lens.wide && viewport < 835. {
+            return (viewport * 0.88).min(640.);
         }
-        let op = lines(&e["op"]);
-        let phase = lines(&e["phase"]);
-        area = area
-            .child(
-                label(
-                    format!("{}   ·   {op}", phase.to_uppercase()),
-                    color(&phase),
-                )
-                .text_size(px(15.)),
-            )
-            .child(label(formula(&op), palette().sub));
-        if l.page == 2 {
-            area = area
-                .child(button(
-                    "Export graph",
-                    "download",
-                    "Export local graph",
-                    palette().sub,
-                    cx,
-                ))
-                .child(heading("INPUT DEPENDENCIES"));
-            for idx in e["parents"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(V::as_u64)
-            {
-                let i = idx as usize;
-                area = area.child(self.node(
-                    i,
-                    format!("#{}   {}   ↓", i + 1, fmt(&l.trace[i]["op"])),
-                    cx,
-                ))
-            }
-            area = area.child(
-                label(
-                    format!("→  #{}  {op}  {}", l.step + 1, fmt(&e["output"]["shape"])),
-                    palette().text,
-                )
-                .bg(rgb(palette().border))
-                .p_2(),
-            );
-            for (i, v) in l.trace.iter().enumerate().filter(|(_, v)| {
-                v["parents"]
-                    .as_array()
-                    .is_some_and(|a| a.contains(&json!(l.step)))
-            }) {
-                area = area.child(self.node(i, format!("  ↳   #{}   {}", i + 1, fmt(&v["op"])), cx))
-            }
+        let base = self.settings.right;
+        let desired = if self.tab().lens.wide {
+            (viewport * 0.5).max(base + 80.).clamp(460., 840.)
         } else {
-            let mut flow = col().id("flow").max_h(px(160.)).overflow_y_scroll();
-            for (i, v) in l.trace.iter().enumerate() {
-                flow = flow.child(self.node(
-                    i,
-                    format!(
-                        "{}  {}  →  {}",
-                        i + 1,
-                        fmt(&v["op"]),
-                        fmt(&v["output"]["shape"])
-                    ),
-                    cx,
-                ))
-            }
-            area = area.child(flow)
-        }
-        for k in [
-            "inputs",
-            "name",
-            "host_us",
-            "optimizer",
-            "lr",
-            "update_norm",
-            "ratio",
+            base
+        };
+        desired.min((viewport - 375.).max(270.))
+    }
+
+    pub fn panel(&self, width: f32, cx: &Context<Self>) -> AnyElement {
+        let l = &self.tab().lens;
+        let p = palette();
+        let diagnostics = matches!(l.page, 3 | 4);
+        let active_color = if p.name == theme::CARBON {
+            p.text
+        } else {
+            p.purple
+        };
+        let sklearn = l.page == 6;
+        let mut tabs = row()
+            .px_3()
+            .gap_3()
+            .when(width < 335., |r| r.gap_1().px_2().text_size(px(11.)))
+            .border_b_1()
+            .border_color(rgb(p.border))
+            .flex_none();
+        for (i, name, current) in [
+            (
+                l.network_tab(),
+                "Network",
+                !matches!(l.page, 0 | 6) && !diagnostics,
+            ),
+            (0, "Tensor", l.page == 0),
+            (3, "Diagnostics", diagnostics),
         ] {
-            if e.get(k).is_some() {
-                area = area.child(statistic(k, &e[k]))
-            }
-        }
-        if phase == "update" {
-            for key in ["before", "gradient", "output"] {
-                area = area.child(statistic(&format!("{key} [0]"), &e[key]["values"][0]))
-            }
-            area = area.child(statistic("Δ [0]", &e["delta"][0]))
-        }
-        if op == "mm"
-            && let Some(dot) = dot_product(e)
-        {
-            area = area.child(label(dot, palette().blue))
-        }
-        if let Some(old) = l.previous.get(l.step)
-            && old["op"] == e["op"]
-        {
-            area = area.child(statistic("Previous recording μ", &old["output"]["mean"]))
-        }
-        let sources = operands(e);
-        let selected = if l.operand < sources.len() {
-            l.operand
-        } else {
-            0
-        };
-        if sources.len() > 1 {
-            let mut opts = row().flex_wrap();
-            for (i, (name, _)) in sources.iter().enumerate() {
-                opts = opts.child(
-                    hit(format!("operand-{i}"))
-                        .child(label(
-                            name.clone(),
-                            if i == selected {
-                                palette().cyan
-                            } else {
-                                palette().sub
-                            },
-                        ))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.current().lens.operand = i;
-                            cx.notify()
-                        })),
-                )
-            }
-            area = area.child(opts)
-        }
-        area.child(self.tensor_view(sources[selected].1, cx))
-    }
-    fn diagnostics(&self) -> Div {
-        let l = &self.tab().lens;
-        let mut area = col().gap_2().child(heading("RECORDED LOSS"));
-        if let Some(last) = l.losses.last() {
-            area = area
-                .child(label(format!("{last:.6}"), palette().green).text_size(px(21.)))
-                .child(show_svg(chart(&json!({"values":l.losses}), 1, 0), 104.))
-        } else {
-            area = area.child(label(
-                "Record steps with a scalar tensor named loss.",
-                palette().sub,
-            ))
-        }
-        for (i, e) in l.trace.iter().enumerate() {
-            let o = &e["output"];
-            let norm = o["l2"].as_f64().unwrap_or(0.);
-            let warning = if ["nan", "neg_inf", "pos_inf"]
-                .iter()
-                .any(|k| o[*k].as_u64().unwrap_or(0) > 0)
-            {
-                Some("Non-finite values. Inspect inputs and learning rate.")
-            } else if e["op"] == "tanh" && o["abs_gt_097_pct"].as_f64().unwrap_or(0.) > 50. {
-                Some("Possible saturation. Check initialization.")
-            } else if e["op"] == "relu" && o["zero_pct"].as_f64().unwrap_or(0.) > 95. {
-                Some("Mostly inactive in this batch. Compare more batches.")
-            } else if e["ratio"].as_f64().unwrap_or(0.) > self.settings.update_warning {
-                Some("Large relative update. Review learning rate.")
-            } else if e["phase"] == "backward"
-                && (norm > self.settings.large_grad || norm < self.settings.small_grad)
-            {
-                Some("Extreme backward norm. Check gradient scaling.")
-            } else {
-                None
-            };
-            if let Some(reason) = warning {
-                area = area.child(label(
-                    format!("#{} {} · {reason}", i + 1, fmt(&e["op"])),
-                    palette().gold,
-                ))
-            }
-            if matches!(e["phase"].as_str(), Some("layer" | "update")) {
-                area = area
-                    .child(heading(&fmt(&e["op"])))
-                    .child(statistic("μ", &o["mean"]))
-                    .child(statistic("σ", &o["std"]))
-                    .child(statistic("L2", &o["l2"]))
-                    .child(statistic("Δ / weight", &e["ratio"]))
-                    .child(show_svg(chart(o, 2, 0), 64.))
-            }
-        }
-        area.child(label(
-            "Threshold warnings are heuristics. Statistics may use sampled values.",
-            palette().sub,
-        ))
-    }
-    pub fn panel(&self, cx: &Context<Self>) -> AnyElement {
-        let page = self.tab().lens.page;
-        let mut tabs = row().gap_0().flex_wrap();
-        for (i, name) in ["Inspect", "Flow", "Graph", "Metrics"].iter().enumerate() {
+            let findings = l.findings.as_array().map_or(0, Vec::len);
             tabs = tabs.child(
                 hit(format!("lens-{i}"))
-                    .text_color(rgb(if page == i {
-                        palette().cyan
-                    } else {
-                        palette().sub
-                    }))
-                    .child(*name)
+                    .rounded_none()
+                    .px_1()
+                    .py_2()
+                    .border_b_2()
+                    .border_color(rgb(if current { active_color } else { p.side }))
+                    .text_color(rgb(if current { active_color } else { p.sub }))
+                    .child(name)
+                    .when(i == 3 && findings > 0, |r| {
+                        r.child(label(findings.to_string(), p.gold).text_size(px(10.)))
+                    })
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        s.current().lens.page = i;
+                        let t = s.current();
+                        t.lens.page = i;
+                        t.lens.playing = false;
+                        if matches!(i, 0 | 6) && t.pid != 0 && t.state == "Idle" {
+                            s.send(json!({"cmd":"variables"}), cx);
+                        }
                         cx.notify()
                     })),
-            )
+            );
         }
-        let area = match page {
+        let area = match l.page {
             0 => self.inspect_panel(cx),
-            3 => self.diagnostics(),
-            _ => self.trace_panel(cx),
+            6 => self.ml_panel(cx),
+            3 | 4 => {
+                let mut links = row().flex_wrap().gap_0().justify_between();
+                for (idx, name) in ["Overview", "Intent", "Gradients", "Runs", "Data"]
+                    .iter()
+                    .enumerate()
+                {
+                    let selected = if idx == 0 {
+                        l.page == 3
+                    } else {
+                        l.page == 4 && l.study.section + 1 == idx
+                    };
+                    links = links.child(
+                        hit(format!("diagnostic-{idx}"))
+                            .px_1()
+                            .text_size(px(11.))
+                            .child(label(*name, if selected { p.text } else { p.sub }))
+                            .when(selected, |r| r.bg(rgb(p.raised)))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                let l = &mut s.current().lens;
+                                l.page = if idx == 0 { 3 } else { 4 };
+                                l.study.section = idx.saturating_sub(1);
+                                l.study.feedback.clear();
+                                l.revision += 1;
+                                cx.notify()
+                            })),
+                    );
+                }
+                col().gap_3().child(links).child(if l.page == 3 {
+                    self.overview(cx)
+                } else {
+                    self.training_panel(cx)
+                })
+            }
+            _ => self.network((width - 28.).max(1.), cx),
         };
-        col()
+        let wide = l.wide;
+        island()
+            .w(px(width))
             .flex_none()
             .h_full()
-            .w(px(self.settings.right))
-            .rounded(px(13.))
-            .overflow_hidden()
-            .bg(rgb(palette().side))
-            .p_3()
-            .gap_2()
             .text_size(px(12.))
             .child(
                 row()
-                    .child(icon("brain-circuit", palette().cyan))
-                    .child("Neural Lens")
+                    .h(px(39.))
+                    .gap_2()
+                    .pl_3()
+                    .pr_1()
+                    .border_b_1()
+                    .border_color(rgb(p.border))
+                    .flex_none()
+                    .child(
+                        hit(if sklearn {
+                            "lens-mode-ml"
+                        } else {
+                            "lens-mode-network"
+                        })
+                        .px_0()
+                        .gap_2()
+                        .child(icon(if sklearn { "boxes" } else { "workflow" }, p.blue))
+                        .child(
+                            label(
+                                if sklearn {
+                                    "scikit-learn"
+                                } else {
+                                    "Neural Lens"
+                                },
+                                p.text,
+                            )
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(13.)),
+                        )
+                        .child(icon("chevrons-up-down", p.sub).size(px(13.)))
+                        .tooltip(move |w, cx| {
+                            component::tooltip::Tooltip::new(if sklearn {
+                                "Return to Neural Lens"
+                            } else {
+                                "Switch to scikit-learn"
+                            })
+                            .build(w, cx)
+                        })
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            let t = s.current();
+                            let l = &mut t.lens;
+                            if l.page == 6 {
+                                l.page = l.before_ml.take().unwrap_or_else(|| l.network_tab());
+                            } else {
+                                l.open_ml();
+                                if t.pid != 0 && t.state == "Idle" {
+                                    s.send(json!({"cmd":"variables"}), cx);
+                                }
+                            }
+                            cx.notify()
+                        })),
+                    )
                     .child(div().flex_1())
-                    .child(button("Lens", "x", "", palette().sub, cx)),
+                    .when(diagnostics, |r| {
+                        r.child(
+                            button("Track metrics", "chart-line", "Track", p.cyan, cx)
+                                .px_1()
+                                .text_size(px(11.)),
+                        )
+                    })
+                    .child(
+                        hit("widen-lens")
+                            .px_1()
+                            .child(icon(if wide { "minimize-2" } else { "maximize-2" }, p.sub))
+                            .tooltip(move |w, cx| {
+                                component::tooltip::Tooltip::new(if wide {
+                                    "Restore width"
+                                } else {
+                                    "Expand Neural Lens"
+                                })
+                                .build(w, cx)
+                            })
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.current().lens.wide = !wide;
+                                cx.notify()
+                            })),
+                    )
+                    .child(button("Lens", "x", "", p.sub, cx).px_1()),
             )
-            .child(tabs)
+            .child(if sklearn {
+                self.ml_tabs(width, cx)
+            } else {
+                tabs
+            })
             .child(
                 div()
-                    .id(("lens", page))
+                    .id(SharedString::from(format!(
+                        "lens-body-{}-{}-{}",
+                        self.tab().id,
+                        l.page,
+                        l.revision
+                    )))
                     .flex_1()
+                    .min_h_0()
                     .overflow_y_scroll()
-                    .child(area),
+                    .child(area.p_3().pb_6()),
             )
             .into_any_element()
     }

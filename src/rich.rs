@@ -8,6 +8,9 @@ pub fn decode_raster(raw: &str, format: ImageFormat) -> Option<Arc<Image>> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(raw.replace(['\n', '\r'], ""))
         .ok()?;
+    raster(bytes, format)
+}
+fn raster(bytes: Vec<u8>, format: ImageFormat) -> Option<Arc<Image>> {
     let size = imagesize::blob_size(&bytes).ok()?;
     if size.width.saturating_mul(size.height) > 16_000_000
         || size.width > 8192
@@ -88,7 +91,52 @@ pub struct Preview {
     state: Entity<component::text::TextViewState>,
     images: Arc<Sources>,
 }
+// Keep one live, scrollable view per Markdown tab. Updating its source preserves
+// selection and scroll state across repaints and avoids rebuilding on cursor moves.
+pub struct DocumentPreview {
+    pub state: Entity<component::text::TextViewState>,
+    revision: (u64, usize),
+    images: Arc<Sources>,
+}
 impl Axon {
+    pub fn markdown_file(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let revision = (self.tab().rev, self.math.revision);
+        if self
+            .tab()
+            .document_preview
+            .as_ref()
+            .is_none_or(|v| v.revision != revision)
+        {
+            let (text, images) = self.math.prepare(&self.tab().book.cells[0].source());
+            self.math(cx);
+            let preview = self
+                .current()
+                .document_preview
+                .get_or_insert_with(|| DocumentPreview {
+                    state: cx.new(|cx| {
+                        component::text::TextViewState::markdown(&text, cx).scrollable(true)
+                    }),
+                    revision,
+                    images: Default::default(),
+                });
+            preview
+                .state
+                .update(cx, |state, cx| state.set_text(&text, cx));
+            preview.revision = revision;
+            preview.images = Arc::new(images);
+        }
+        let preview = self.tab().document_preview.as_ref().unwrap();
+        markdown_view(
+            component::text::TextView::new(&preview.state),
+            preview.images.clone(),
+            self.tab()
+                .path
+                .as_deref()
+                .and_then(Path::parent)
+                .map(Path::to_owned),
+        )
+    }
+
     // Hold parsed Markdown independently of the virtual list. Repainting or
     // scrolling a cell back into view can reuse its document and image handles.
     fn preview(&mut self, c: &Cell, cx: &mut Context<Self>) -> Preview {
@@ -183,6 +231,7 @@ impl Axon {
         markdown_view(
             component::text::TextView::new(&preview.state),
             preview.images,
+            None,
         )
     }
     fn markdown_output(&mut self, id: &str, text: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -191,10 +240,36 @@ impl Axon {
         markdown_view(
             component::text::TextView::markdown(SharedString::from(format!("md-view-{id}")), s),
             Arc::new(images),
+            None,
         )
     }
 }
-fn markdown_view(view: component::text::TextView, images: Arc<Sources>) -> AnyElement {
+struct PreviewImage;
+impl Asset for PreviewImage {
+    type Source = (PathBuf, PathBuf);
+    type Output = Option<Arc<RenderImage>>;
+    fn load(
+        (root, path): Self::Source,
+        cx: &mut App,
+    ) -> impl Future<Output = Self::Output> + Send + 'static {
+        let renderer = cx.svg_renderer();
+        async move {
+            let format = match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+                "png" => ImageFormat::Png,
+                "jpg" | "jpeg" => ImageFormat::Jpeg,
+                _ => return None,
+            };
+            let bytes = project::files::preview_image(&root, &path)?;
+            raster(bytes, format)?.to_image_data(renderer).ok()
+        }
+    }
+}
+
+fn markdown_view(
+    view: component::text::TextView,
+    images: Arc<Sources>,
+    directory: Option<PathBuf>,
+) -> AnyElement {
     let p = palette();
     view.style(component::text::TextViewStyle {
         is_dark: true,
@@ -213,7 +288,7 @@ fn markdown_view(view: component::text::TextView, images: Arc<Sources>) -> AnyEl
         },
         ..Default::default()
     })
-    .scrollable(false)
+    .scrollable(directory.is_some())
     .on_link_click(|url, _, _, cx| {
         if url.starts_with("https://") || url.starts_with("http://") {
             cx.open_url(url)
@@ -222,6 +297,15 @@ fn markdown_view(view: component::text::TextView, images: Arc<Sources>) -> AnyEl
     .image_source(move |url| {
         if let Some(image) = images.get(url.as_ref()) {
             return image.clone().into();
+        }
+        if let Some(root) = &directory
+            && !url.contains(':')
+            && !url.starts_with('/')
+        {
+            let source = (root.clone(), PathBuf::from(url.replace("%20", " ")));
+            return ImageSource::Custom(Arc::new(move |w, cx| {
+                w.use_asset::<PreviewImage>(&source, cx)?.map(Ok)
+            }));
         }
         Arc::new(Image::from_bytes(
             ImageFormat::Svg,

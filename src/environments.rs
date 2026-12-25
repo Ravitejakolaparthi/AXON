@@ -370,7 +370,13 @@ impl Axon {
             let writable = env.info["writable"] == true;
             ready = packages.contains_key("ipykernel");
             let mut cards = row().gap_2().flex_none();
-            for name in ["ipykernel", "matplotlib", "seaborn"] {
+            for name in [
+                "ipykernel",
+                "numpy",
+                "scikit-learn",
+                "matplotlib",
+                "seaborn",
+            ] {
                 let version = packages.get(name).and_then(V::as_str);
                 cards = cards.child(
                     col()
@@ -415,7 +421,7 @@ impl Axon {
                             .child(button(
                                 "Install plot stack",
                                 "download",
-                                "Kernel + plots",
+                                "Kernel + plots + ML",
                                 false,
                             ))
                             .child(button("Install packages", "plus", "Install", false)),
@@ -477,7 +483,7 @@ impl Axon {
                 .child(icon("boxes",p.accent).size(px(36.)))
                 .child(label("Python environment",p.text).text_size(px(21.)).font_weight(FontWeight::SEMIBOLD))
                 .child(label("Choose an interpreter to check its Python version, kernel and installed packages. Only inspect interpreters you trust.",p.sub))
-                .child(label("New environments include ipykernel, Matplotlib, Seaborn and SciPy.",p.sub)))
+                .child(label("Includes ipykernel, NumPy, scikit-learn, Matplotlib, Seaborn and SciPy.",p.sub)))
         }
         let panel = col()
             .w(px(
@@ -592,6 +598,7 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
                         s.envs.status
                     );
                     assert!(s.envs.info["packages"]["ipykernel"].is_string());
+                    assert!(s.envs.info["packages"]["scikit-learn"].is_string());
                     w.on_next_frame(|_, _| eprintln!("AXON DEMO ENVS"));
                 }
             })

@@ -3,7 +3,7 @@ use super::*;
 pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
     w.spawn(cx, async move |cx| {
         let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("verified.ipynb");
+        let path = tmp.path().join("classifier.ipynb");
         cx.background_executor()
             .timer(Duration::from_millis(900))
             .await;
@@ -30,7 +30,7 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
             })
             .unwrap();
         }
-        for stage in 0..5 {
+        for stage in 0..13 {
             let mut passed = false;
             for _ in 0..160 {
                 cx.background_executor()
@@ -56,7 +56,12 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
                                     .any(|o| o["data"]["image/png"].is_string())
                                     && t.state == "Idle"
                             }
-                            _ => !t.dirty && !t.saving && path.is_file(),
+                            4 => t.lens.object["name"]=="loss",
+                            5 => t.lens.object["comparisons"].is_array(),
+                            6 => !t.dirty && !t.saving && path.is_file(),
+                            7 | 8 => t.inflight.is_none() && t.state=="Idle",
+                            9..=11 => true,
+                            _ => t.lens.study.audit["splits"].is_array(),
                         }
                     })
                     .unwrap();
@@ -77,9 +82,21 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
                     eprintln!("AXON SMOKE stage {stage} passed, kernel {}", t.pid);
                     match stage {
                         0 => {
-                            let b =
-                                Book::parse(include_bytes!("../examples/makemore.ipynb")).unwrap();
-                            t.book.cells.push(b.cells[1].clone());
+                            t.book.cells.push(Cell::new("code",r#"import torch
+
+# Project a batch into a hidden representation
+W1 = torch.randn(30, 100, requires_grad=True)
+inputs = torch.randn(12, 30)
+hidden = (inputs @ W1).tanh()
+scores = hidden @ torch.randn(100, 5)
+
+# Backpropagate a classification loss
+labels = torch.arange(12) % 5
+loss = torch.nn.functional.cross_entropy(scores, labels)
+loss.backward()
+
+with torch.no_grad():
+    W1.add_(W1.grad, alpha=-0.05)"#));
                             t.refresh();
                             t.jump(1);
                             s.action("Visualize", w, cx);
@@ -91,11 +108,13 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
                                     .iter()
                                     .filter(|e| e["phase"] == "update")
                                     .count(),
-                                5
+                                1
                             );
                             t.lens.step =
                                 t.lens.trace.iter().position(|e| e["op"] == "mm").unwrap();
-                            t.lens.page = 2;
+                            assert_eq!(t.lens.page,5);
+                            assert!(t.lens.measures["loss"].is_number());
+                            assert!(t.lens.trace[t.lens.step]["line"].is_number());
                             let original = t.lens.step;
                             let value = t.lens.trace[original].clone();
                             t.lens.step_to(original + 1);
@@ -107,19 +126,31 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
                         2 => {
                             t.book.cells.push(Cell::new(
                                 "code",
-                                "import matplotlib.pyplot as plt\nplt.plot([0,1])\nplt.show()",
+                                "import matplotlib.pyplot as plt\nplt.plot([0,1])\nplt.show()\ndef compare_manual(label, manual, t):\n    raise AssertionError(t.grad)\ndW1 = W1.grad.clone()\ndW1[11, 20] += 0.25",
                             ));
                             t.refresh();
                             t.jump(2);
                             s.action("Run", w, cx)
                         }
                         3 => {
-                            t.list.scroll_to_end();
-                            s.action("Save", w, cx)
+                            t.book.cells.push(Cell::new("code",r#"compare_manual("W1", dW1, W1)"#));
+                            t.refresh();
+                            t.jump(3);
+                            s.dirty(s.active,cx);
+                            s.send(json!({"cmd":"inspect","name":"loss"}),cx)
                         }
-                        _ => {
+                        4 => assert!(t.lens.object["graph"].is_array()),
+                        5 => {
+                            let c=&t.lens.object["comparisons"][0];
+                            assert_eq!(c["mismatches"],1);
+                            assert_eq!(c["index"],json!([11,20]));
+                            assert!(t.lens.object["graph"].is_null());
+                            assert!(t.book.cells[3].outputs().is_empty());
+                            s.action("Save",w,cx)
+                        }
+                        6 => {
                             let (b, _) = read_book(&path).unwrap();
-                            assert_eq!(b.cells.len(), 3);
+                            assert_eq!(b.cells.len(), 4);
                             assert_eq!(b.cells[0].source(), "42");
                             assert!(
                                 b.cells[2]
@@ -151,6 +182,57 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
                                     "Jupyter Server could not reopen notebook"
                                 );
                             }
+                            t.book.cells.push(Cell::new("code",r#"basis = torch.nn.Sequential(torch.nn.Linear(3, 8), torch.nn.Tanh(), torch.nn.Linear(8,2))
+solver = torch.optim.SGD(basis.parameters(), lr=.025)
+features = torch.randn(16,3)
+truth = torch.arange(16) % 2
+
+stem = torch.nn.Linear(3, 12)
+left = torch.nn.Linear(12, 12)
+right = torch.nn.Linear(12, 12)
+head = torch.nn.Linear(12, 2)"#));
+                            t.refresh();
+                            t.jump(4);
+                            s.action("Run",w,cx)
+                        }
+                        7 => {
+                            t.book.cells.push(Cell::new("code", r#"for _ in range(4):
+    solver.zero_grad()
+    utility = -torch.nn.functional.cross_entropy(basis(features), truth)
+    utility.backward()
+    solver.step()"#));
+                            t.refresh();
+                            t.jump(t.book.cells.len()-1);
+                            s.training_submit("Objective direction","max utility",cx).unwrap();
+                            s.action("Visualize",w,cx)
+                        }
+                        8 => {
+                            assert_eq!(t.lens.study.active.steps().len(),4);
+                            assert_eq!(t.lens.study.active.targets()["utility"].len(),4);
+                            assert_eq!(t.lens.findings[0]["kind"],"objective_direction");
+                            assert!(t.lens.parameters.iter().all(|p|p["name"]!="W1"));
+                            t.lens.page=3;
+                            t.lens.study.section=1;
+                            t.lens.study.focus="solver / basis.0.weight".into();
+                        }
+                        9 => s.action("Training intent",w,cx),
+                        10 => {
+                            s.action("Save experiment",w,cx);
+                            s.submit(Some("smoke".into()),w,cx);
+                            assert!(s.tab().lens.study.feedback.contains("Saved"));
+                        }
+                        11 => {
+                            assert!(s.training_submit("Save experiment","smoke",cx).is_err());
+                            s.action("Start new run",w,cx);
+                            assert!(s.tab().lens.study.active.captures.is_empty());
+                            s.training_submit("Load baseline","smoke",cx).unwrap();
+                            let (name,run)=s.tab().lens.study.baseline.as_ref().unwrap();
+                            assert_eq!(name,"smoke");
+                            assert_eq!(run.steps().len(),4);
+                            s.training_submit("Audit dataset","features truth features truth",cx).unwrap()
+                        }
+                        _ => {
+                            assert_eq!(t.lens.study.audit["splits"][1]["overlap"],16);
                             t.tx = None;
                         }
                     }
@@ -158,17 +240,132 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
                 })
             })
             .unwrap();
+            if stage==6 {
+                for _ in 0..160 {
+                    cx.background_executor().timer(Duration::from_millis(200)).await;
+                    if cx.update(|_,cx|view.read(cx).tab().inflight.is_none()).unwrap(){break}
+                }
+                cx.update(|w,cx|view.update(cx, |s,cx|{
+                    let t=s.current();
+                    t.book.cells.push(Cell::new("code", r#"# Residual classifier with parallel projections
+h = stem(features)
+a = left(h).tanh()
+b = right(h).sigmoid()
+combined = a * b + h
+scores = head(combined)
+objective = scores.square().mean()
+objective.backward()"#));
+                    t.refresh();
+                    t.jump(t.book.cells.len()-1);
+                    t.lens.network_page=5;
+                    t.lens.wide=true;
+                    s.action("Visualize",w,cx)
+                })).unwrap();
+                for _ in 0..160 {
+                    cx.background_executor().timer(Duration::from_millis(200)).await;
+                    if cx.update(|_,cx|view.read(cx).tab().inflight.is_none()).unwrap(){break}
+                }
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                cx.update(|w,cx|{
+                    let width=f32::from(w.viewport_size().width);
+                    let panel=view.read(cx).lens_width(width);
+                    let (x,y)=view.read(cx).tab().lens.graph_point("right",panel);
+                    crate::edit_smoke::click_at(point(px(width-8.-panel+x+14.),px(236.+y)),1,w,cx)
+                }).unwrap();
+                cx.background_executor().timer(Duration::from_millis(350)).await;
+                cx.update(|_,cx|{
+                    let t=view.read(cx).tab();
+                    let selected=&t.lens.trace[t.lens.step];
+                    assert_eq!(selected["op"],"right");
+                    assert_eq!(selected["parameters"]["weight"]["gradient_snapshot"]["shape"],json!([12,12]));
+                    eprintln!("AXON SMOKE stage branch passed");
+                }).unwrap();
+                cx.background_executor().timer(Duration::from_millis(900)).await;
+                for (x,y) in [(109.,610.),(39.,217.),(17.,217.)]{
+                    cx.update(|w,cx|{
+                        let width=f32::from(w.viewport_size().width);
+                        let panel=view.read(cx).lens_width(width);
+                        let left=width-8.-panel;
+                        let origin=if y>500.{left}else{left+panel/2.};
+                        crate::edit_smoke::click_at(point(px(origin+x),px(y)),1,w,cx);
+                    }).unwrap();
+                    cx.background_executor().timer(Duration::from_millis(250)).await;
+                    cx.update(|_,cx|{
+                        let l=&view.read(cx).tab().lens;
+                        assert_eq!(l.operand,4);
+                        assert_eq!(l.graph_zoom>0.,x==39.);
+                    }).unwrap()
+                }
+                cx.update(|w,cx|{
+                    let width=f32::from(w.viewport_size().width);
+                    let panel=view.read(cx).lens_width(width);
+                    crate::edit_smoke::click_at(point(px(width-8.-panel/2.-18.),px(460.)),1,w,cx);
+                    assert!(view.read(cx).tab().lens.playing,"Play button missed at width {width} with panel {panel}");
+                }).unwrap();
+                let mut reverse=false;
+                let mut animating=false;
+                let mut on_branch=false;
+                for _ in 0..300 {
+                    cx.background_executor().timer(Duration::from_millis(100)).await;
+                    let (playing,grad,progress)=cx.update(|_,cx|{
+                        let t=view.read(cx).tab();
+                        assert!(t.inflight.is_none() && t.queue.is_empty());
+                        if reverse && !on_branch && t.lens.trace[t.lens.step]["op"]=="mul"{
+                            eprintln!("AXON SMOKE stage gradient passed");on_branch=true;
+                        }
+                        (t.lens.playing,t.lens.reverse_port().is_some(),t.lens.progress)
+                    }).unwrap();
+                    if !playing{break}
+                    if progress>0. && progress<1. {
+                        if grad && animating && !reverse {eprintln!("AXON SMOKE stage reverse passed");reverse=true;}
+                        if !grad {animating=true}
+                    }
+                }
+                cx.update(|_,cx|{
+                    let l=&view.read(cx).tab().lens;
+                    assert!(reverse && animating,"Forward {animating}, reverse {reverse}, playback {}, frame {}, step {}, progress {}",l.playing,l.frame,l.step,l.progress);
+                }).unwrap();
+                cx.update(|_,cx|view.update(cx,|s,_|s.current().lens.wide=false)).unwrap();
+            }
             if stage == 1 {
-                cx.background_executor().timer(Duration::from_secs(3)).await;
+                cx.background_executor().timer(Duration::from_millis(1500)).await;
+                // Select a different stage, then switch between the two replay views.
+                for (x,y,expected) in [(0.5,270.,5),(0.5,182.,2),(0.82,182.,1)] {
+                    cx.update(|w,cx|{
+                        let width=f32::from(w.viewport_size().width);
+                        let panel=view.read(cx).lens_width(width);
+                        let (x,y)=if expected==5{
+                            let (x,y)=view.read(cx).tab().lens.graph_point("tanh",panel);
+                            (x+14.,236.+y)
+                        }else{(x*panel,y)};
+                        let point=point(px(width-8.-panel+x),px(y));
+                        crate::edit_smoke::click_at(point,1,w,cx);
+                    }).unwrap();
+                    cx.background_executor().timer(Duration::from_millis(600)).await;
+                    cx.update(|_,cx|{
+                        let t=view.read(cx).tab();
+                        assert_eq!(t.lens.page,expected);
+                        if expected==5 { assert_eq!(t.lens.trace[t.lens.step]["op"],"tanh"); }
+                        assert!(t.inflight.is_none());
+                        eprintln!("REPLAY VIEW {expected}");
+                    }).unwrap();
+                    cx.background_executor().timer(Duration::from_millis(650)).await;
+                }
                 cx.update(|_, cx| {
                     view.update(cx, |s, cx| {
-                        s.side = 3;
                         s.send(json!({"cmd":"inspect","name":"W1","grad":true}), cx)
                     })
                 })
                 .unwrap()
             }
-            if stage == 2 || stage == 3 {
+            if stage==4{
+                cx.background_executor().timer(Duration::from_millis(650)).await;
+                cx.update(|w,cx|{
+                    let bounds=view.read(cx).tab().list.bounds_for_item(3).unwrap();
+                    crate::edit_smoke::click_at(point(bounds.left()+px(103.),bounds.top()+px(69.)),1,w,cx);
+                }).unwrap()
+            }
+            if matches!(stage, 2 | 3 | 5 | 8 | 9 | 10 | 12) {
                 cx.background_executor().timer(Duration::from_secs(2)).await
             }
         }
