@@ -11,6 +11,7 @@ Use a recent stable Rust and uv. Read [AGENTS.md](AGENTS.md), [the design](docs/
 ./scripts/smoke-edit.sh
 ./scripts/smoke-scroll.sh
 ./scripts/smoke-project.sh
+./scripts/smoke-git.sh
 ./scripts/smoke-plots.sh
 ./scripts/smoke-chooser.sh
 AXON_TEST_SHELL=/usr/bin/fish ./scripts/smoke-terminal.sh

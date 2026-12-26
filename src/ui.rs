@@ -293,8 +293,10 @@ impl Axon {
                 div()
                     .id(format!("md{i}"))
                     .px_5()
+                    .pt_1()
                     .pb_2()
-                    .text_size(px(15.))
+                    .text_size(px(16.))
+                    .line_height(relative(1.5))
                     .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
                         s.current().current = i;
                         if empty || e.click_count() >= 2 {
@@ -419,6 +421,9 @@ impl Axon {
         row_item.into_any_element()
     }
     fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
+        if self.side == 4 {
+            return self.git_sidebar(cx);
+        }
         if self.side == 1 {
             return self.explorer(cx);
         }
@@ -428,7 +433,7 @@ impl Axon {
             "EXPLORER",
             "OUTLINE",
             "VARIABLES",
-            "EXECUTIONS",
+            "SOURCE CONTROL",
             "LANGUAGE",
         ][self.side];
         let mut area = col()
@@ -543,11 +548,7 @@ impl Axon {
                     );
                 }
             }
-            _ => {
-                for entry in &t.history {
-                    area = area.child(label(entry.clone(), palette().sub))
-                }
-            }
+            _ => {}
         }
         island()
             .h_full()
@@ -988,6 +989,7 @@ impl Render for Axon {
             && !self.envs.open
             && self.viewer.is_none()
             && self.project.menu.is_none()
+            && !(self.side == 4 && self.git.reviewing())
             && self.focus.is_focused(w)
         {
             editor.update(cx, |e, cx| e.focus(w, cx));
@@ -1017,15 +1019,11 @@ impl Render for Axon {
         let carbon = p.name == theme::CARBON;
         let lens_width = self.lens_width(width);
         let overlay_lens = self.right && !self.zen && t.lens.wide && width < 835.;
-        let show_side = !self.zen
-            && self.side != 0
-            && (!self.right || width > self.settings.left + lens_width + 490.);
+        let side_width = self.sidebar_width();
+        let show_side =
+            !self.zen && self.side != 0 && (!self.right || width > side_width + lens_width + 490.);
         let available = width
-            - if show_side {
-                self.settings.left + 7.
-            } else {
-                0.
-            }
+            - if show_side { side_width + 7. } else { 0. }
             - if self.right && !self.zen && !overlay_lens {
                 lens_width + 7.
             } else {
@@ -1055,19 +1053,11 @@ impl Render for Axon {
                         d.bg(rgb(if carbon { p.raised } else { p.selected }))
                             .text_color(rgb(p.text))
                     })
-                    .child(if self.settings.icon_theme == "Symbols" {
-                        symbols::icon(
-                            tab.path.as_deref().unwrap_or(Path::new("Untitled.ipynb")),
-                            None,
-                        )
-                    } else {
-                        let (name, color) = tab
-                            .path
-                            .as_deref()
-                            .map(project::tree::file_icon)
-                            .unwrap_or(("notebook", p.blue));
-                        icon(name, color).into_any_element()
-                    })
+                    .child(symbols::icon(
+                        &self.settings.icon_theme,
+                        tab.path.as_deref().unwrap_or(Path::new("Untitled.ipynb")),
+                        None,
+                    ))
                     .child(format!(
                         "{}{}",
                         tab.title(),
@@ -1303,7 +1293,7 @@ impl Render for Axon {
             ("Search in files", "search", 9),
             ("Outline", "list-tree", 2),
             ("Variables", "boxes", 3),
-            ("History", "clock", 4),
+            ("Source Control", "git-branch", 4),
         ] {
             let on = show_side && self.side == active;
             let color = if on { p.accent } else { p.sub };
@@ -1496,13 +1486,16 @@ impl Render for Axon {
                     .child(self.resize(0).on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|s, e: &MouseDownEvent, _, _| {
-                            s.drag = Some((0, e.position.x.into(), s.settings.left))
+                            s.drag = Some((0, e.position.x.into(), s.sidebar_width()))
                         }),
                     ))
             }
         }
         let mut workspace = col().h_full().flex_1().min_w_0();
         if !self.dock.visible || !self.dock.expanded {
+            if show_side && self.side == 4 && self.git.reviewing() {
+                center = self.git_diff(cx);
+            }
             workspace = workspace.child(div().flex_1().min_h_0().child(center));
         }
         if self.dock.visible {
@@ -1583,6 +1576,7 @@ impl Render for Axon {
             .bg(rgb(p.bg))
             .text_size(px(11.))
             .text_color(rgb(palette().sub))
+            .when(width > 650., |r| r.child(self.git_status(cx)))
             .when(!t.is_text(), |r| {
                 r.child(label(
                     format!("●  {}", t.state),
@@ -1756,6 +1750,11 @@ impl Render for Axon {
                     "Closing AXON ends the active shell sessions"
                 }
                 "Settings" => "Appearance and terminal",
+                "Git confirmation" => "Confirm Git action",
+                "Git switch branch" => "Switch to a local branch or track a remote branch",
+                "Git repositories" => "Select a workspace folder",
+                "Git filter commits" => "Show commits reachable from a branch",
+                "Git publish branch" => "Choose a remote for this branch",
                 "Quick open" | "Search results" if self.project.searching => "Searching workspace…",
                 "Quick open" | "Search results" if self.project.limited => {
                     "Results limited · Narrow your search"
@@ -1866,6 +1865,35 @@ impl Render for Axon {
                             label(format!("#{color:06x}"), p.sub)
                                 .font_family(self.settings.font_family.clone()),
                         );
+                } else if d.kind == "Icon theme" {
+                    item = item.child(div().flex_1().truncate().child(value.clone()));
+                    for (name, folder) in [
+                        ("src", Some(false)),
+                        ("train.ipynb", None),
+                        ("model.py", None),
+                        ("data.csv", None),
+                        ("notes.md", None),
+                        ("weights.pt", None),
+                    ]
+                    .into_iter()
+                    .take(if width < 430. { 3 } else { 6 })
+                    {
+                        item = item.child(
+                            row()
+                                .w(px(18.))
+                                .flex_none()
+                                .justify_center()
+                                .child(symbols::icon(&value, Path::new(name), folder)),
+                        );
+                    }
+                    item = item.child(
+                        div()
+                            .w(px(15.))
+                            .flex_none()
+                            .when(self.settings.icon_theme == value, |r| {
+                                r.child(icon("check", p.accent))
+                            }),
+                    );
                 } else if d.kind == "Color theme" {
                     let scheme = theme::Palette::named(&value);
                     item = item.child(value.clone()).child(div().flex_1());
@@ -1882,6 +1910,11 @@ impl Render for Axon {
                         item = item.child(icon("check", p.accent))
                     }
                 } else {
+                    if matches!(d.kind.as_str(), "Quick open" | "Search results")
+                        && let Some(path) = self.result_path(&value)
+                    {
+                        item = item.child(symbols::icon(&self.settings.icon_theme, path, None));
+                    }
                     item = item
                         .child(div().flex_1().truncate().child(value.clone()))
                         .when(d.kind == "Font family", |r| {

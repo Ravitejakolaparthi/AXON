@@ -110,7 +110,7 @@ prob = model.predict_proba(X)[:, 2]"#,
                 view.update(cx, |s, cx| {
                     let t = s.tab();
                     assert_eq!(t.lens.page, 6);
-                    assert_eq!(t.history.len(), 1);
+                    assert_eq!(t.book.cells[0].data["execution_count"], 1);
                     match stage {
                         0 => s.send(json!({"cmd":"inspect","name":"model"}), cx),
                         2 | 3 | 4 | 6 | 7 => {

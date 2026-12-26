@@ -432,8 +432,8 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     key("escape", cx).await;
     cx.update(|_, cx| {
         assert!(view.read(cx).prefs.is_none());
-        assert_eq!(theme::palette().name, theme::DEFAULT_THEME);
-        assert_eq!(Settings::load().theme, theme::DEFAULT_THEME);
+        assert_eq!(theme::palette().name, "Nord");
+        assert_eq!(Settings::load().theme, "Nord");
         eprintln!("AXON EDIT PASS");
         cx.quit()
     })

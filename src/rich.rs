@@ -259,7 +259,7 @@ impl Asset for PreviewImage {
                 "jpg" | "jpeg" => ImageFormat::Jpeg,
                 _ => return None,
             };
-            let bytes = project::files::preview_image(&root, &path)?;
+            let bytes = project::files::preview_bytes(&root, &path)?;
             raster(bytes, format)?.to_image_data(renderer).ok()
         }
     }

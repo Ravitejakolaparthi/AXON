@@ -187,6 +187,12 @@ pub enum MarkdownMode {
     Preview,
 }
 
+pub struct CellRun {
+    pub key: String,
+    pub source: String,
+    pub visualize: bool,
+}
+
 pub struct Tab {
     pub markdown_mode: MarkdownMode,
     pub document_preview: Option<rich::DocumentPreview>,
@@ -194,7 +200,7 @@ pub struct Tab {
     pub cold_editors: std::collections::VecDeque<String>,
     pub mini_cache: std::cell::RefCell<HashMap<String, ui::Miniature>>,
     pub queue: std::collections::VecDeque<V>,
-    pub inflight: Option<(String, String)>,
+    pub inflight: Option<CellRun>,
     pub password: bool,
     pub last_check: Option<std::time::SystemTime>,
     pub id: usize,
@@ -225,7 +231,6 @@ pub struct Tab {
     pub lens: Lens,
     pub pending_clear: bool,
     pub displays: HashMap<String, Vec<(String, usize)>>,
-    pub history: Vec<String>,
     pub stale: HashSet<String>,
     pub prompt: Option<String>,
     pub generation: usize,
@@ -286,7 +291,6 @@ impl Tab {
             },
             pending_clear: false,
             displays: HashMap::new(),
-            history: vec![],
             stale: HashSet::new(),
             prompt: None,
             generation: 0,
@@ -471,25 +475,13 @@ impl Tab {
                     let t = msg["seconds"].as_f64().unwrap_or_default();
                     self.book.cells[i].edit()["execution_count"] = msg["count"].take();
                     self.times.insert(key.clone(), t);
-                    if self
-                        .inflight
-                        .as_ref()
-                        .is_some_and(|(k, src)| k == &key && src == &self.book.cells[i].source())
-                    {
+                    if self.inflight.as_ref().is_some_and(|run| {
+                        run.key == key && run.source == self.book.cells[i].source()
+                    }) {
                         self.stale.remove(&key);
                     } else {
                         self.stale.insert(key.clone());
                     }
-                    self.history.insert(
-                        0,
-                        format!(
-                            "Cell {}   {}   {:.2}s",
-                            i + 1,
-                            msg["status"].as_str().unwrap_or_default(),
-                            t
-                        ),
-                    );
-                    self.history.truncate(100);
                     changed = true
                 }
             }
@@ -525,6 +517,9 @@ impl Tab {
             "lens" => {
                 let data = &mut msg["data"];
                 let lens = &mut self.lens;
+                // A trace can carry comparison results too. The command owns
+                // navigation, even if the cell failed after a partial pass.
+                let visualize = data["trace"].is_array() && data["mode"] == "visualize";
                 if let V::Array(a) = data["variables"].take() {
                     lens.vars = a
                 }
@@ -554,18 +549,19 @@ impl Tab {
                     lens.recording_source = self
                         .inflight
                         .as_ref()
-                        .filter(|(k, _)| k == &key)
-                        .map(|(_, s)| s.clone())
+                        .filter(|run| run.key == key)
+                        .map(|run| run.source.clone())
                         .unwrap_or_default();
                     lens.mode = lines(&data["mode"]);
                     lens.failure = lines(&data["failure"]);
-                    lens.step_to(0);
-                    if lens.trace.is_empty() || !lens.failure.is_empty() {
+                    if visualize {
+                        lens.show_architecture();
+                    } else if lens.trace.is_empty() || !lens.failure.is_empty() {
                         lens.page = 3;
                     } else {
                         lens.page = lens.network_tab();
-                        lens.step_to(lens.links.start);
                     }
+                    lens.step_to(lens.links.start);
                     lens.revision += 1;
                     lens.notice = lines(&data["notice"]);
                     lens.measures = data["metrics"].take();
@@ -615,7 +611,9 @@ impl Tab {
                     }
                     lens.object = data["object"].take();
                     lens.grad = lens.object["showing_gradient"] == true;
-                    lens.page = 0;
+                    if !visualize {
+                        lens.page = 0;
+                    }
                     lens.graph_node = 0;
                     lens.selected = None
                 }
@@ -658,6 +656,56 @@ mod tests {
         t.event(json!({"event":"lens","data":{"object":{"name":"x","error":"missing"}}}));
         assert!(t.lens.object["comparisons"].is_null());
     }
+    #[test]
+    fn visualize_keeps_architecture_when_a_cell_also_checks_gradients() {
+        let mut t = Tab::new(
+            1,
+            Book::default(),
+            None,
+            None,
+            "python".into(),
+            Folds::default(),
+        );
+        t.lens.network_page = 1;
+        t.lens.page = 3;
+        t.event(json!({"event":"lens","key":"train","data":{
+            "mode":"visualize",
+            "trace":[{"phase":"forward","op":"mm"},{"phase":"forward","op":"relu","parents":[0]}],
+            "comparisons":[{"mismatches":1}]
+        }}));
+        assert_eq!(t.lens.page, 5);
+        assert_eq!(t.lens.network_tab(), 5);
+        assert_eq!(t.lens.object["comparisons"][0]["mismatches"], 1);
+        // An explicit inspection still opens Tensor and keeps the graph available.
+        t.event(json!({"event":"lens","data":{"object":{"name":"scores"}}}));
+        assert_eq!(t.lens.page, 0);
+        assert_eq!(t.lens.trace.len(), 2);
+    }
+
+    #[test]
+    fn visualize_keeps_partial_graph_and_clears_it_on_empty_capture() {
+        let mut t = Tab::new(
+            1,
+            Book::default(),
+            None,
+            None,
+            "python".into(),
+            Folds::default(),
+        );
+        t.lens.network_page = 2;
+        t.event(json!({"event":"lens","key":"a","data":{
+            "mode":"visualize","trace":[{"phase":"forward","op":"sin"}],"failure":"bad target"
+        }}));
+        assert_eq!(t.lens.page, 5);
+        assert_eq!(t.lens.failure, "bad target");
+        assert_eq!(t.lens.trace[0]["op"], "sin");
+        t.event(json!({"event":"lens","key":"b","data":{"mode":"visualize","trace":[]}}));
+        assert_eq!(t.lens.page, 5);
+        assert!(t.lens.failure.is_empty() && t.lens.trace.is_empty());
+        t.event(json!({"event":"lens","key":"c","data":{"mode":"metrics","trace":[]}}));
+        assert_eq!(t.lens.page, 3);
+    }
+
     #[test]
     fn ml_snapshots_expire_on_execution_and_reset() {
         let mut t = Tab::new(

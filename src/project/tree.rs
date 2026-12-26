@@ -130,13 +130,6 @@ impl Axon {
         let selected = self.project.selected == path;
         let active = self.tab().path.as_ref() == Some(&path);
         let expanded = self.project.expanded.contains(&path);
-        let (symbol, color) = if e.link {
-            ("link", p.sub)
-        } else if e.folder {
-            (if expanded { "folder-open" } else { "folder" }, p.gold)
-        } else {
-            file_icon(&path)
-        };
         let tooltip = path.display().to_string();
         let destination = if e.folder {
             path.clone()
@@ -168,10 +161,14 @@ impl Axon {
                     .size(px(13.)),
                 )
             }))
-            .child(if self.settings.icon_theme == "Symbols" && !e.link {
-                symbols::icon(&path, e.folder.then_some(expanded))
+            .child(if e.link {
+                icon("link", p.sub).into_any_element()
             } else {
-                icon(symbol, color).into_any_element()
+                symbols::icon(
+                    &self.settings.icon_theme,
+                    &path,
+                    e.folder.then_some(expanded),
+                )
             })
             .child(
                 label(

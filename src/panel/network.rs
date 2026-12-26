@@ -710,11 +710,37 @@ impl Axon {
     pub(super) fn network(&self, width: f32, cx: &Context<Self>) -> Div {
         let l = &self.tab().lens;
         let p = palette();
+        if self
+            .tab()
+            .inflight
+            .as_ref()
+            .is_some_and(|run| run.visualize)
+        {
+            return col()
+                .gap_2()
+                .child(label("Recording network…", p.cyan).font_weight(FontWeight::SEMIBOLD))
+                .child(label(
+                    "The graph will appear when the cell finishes.",
+                    p.sub,
+                ))
+                .child(button("Interrupt", "square", "Interrupt", p.red, cx));
+        }
         let Some(e) = l.trace.get(l.step) else {
-            return col().gap_3().child(label("Record a forward or training pass",p.text).font_weight(FontWeight::SEMIBOLD))
-                .child(label("Select a PyTorch cell. Visualize runs it once and captures its operations. Replay uses the saved values.",p.sub))
+            let captured = l.mode == "visualize";
+            let heading = if !l.failure.is_empty() {
+                "Recording failed"
+            } else if captured {
+                "No PyTorch operations recorded"
+            } else {
+                "Record a forward or training pass"
+            };
+            return col().gap_2()
+                .child(label(heading,p.text).font_weight(FontWeight::SEMIBOLD))
+                .when(!l.failure.is_empty(),|d|d.child(label(l.failure.clone(),p.red)))
+                .when(!l.notice.is_empty(),|d|d.child(label(l.notice.clone(),p.gold)))
+                .child(label("Select a code cell that calls the model or performs tensor operations. Defining a function alone won’t run its forward pass.",p.sub))
                 .child(button("Visualize","workflow","Visualize cell",p.cyan,cx).bg(rgb(p.raised)).justify_center())
-                .child(label("For module names and optimizer steps, run model setup first.",p.sub));
+                .child(label("Visualize runs the selection once. Playback uses the saved values.",p.sub));
         };
         let phase = if l.reverse_port().is_some() {
             "backward".into()
@@ -760,6 +786,30 @@ impl Axon {
             );
         }
         area = area.child(modes);
+        if !l.failure.is_empty() {
+            area = area.child(
+                row()
+                    .child(
+                        label(format!("Partial recording · {}", l.failure), p.red)
+                            .flex_1()
+                            .truncate(),
+                    )
+                    .child(
+                        hit("trace-error-details")
+                            .child(label("Details", p.sub).text_size(px(11.)))
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                let l = &mut s.current().lens;
+                                l.playing = false;
+                                l.page = 3;
+                                l.revision += 1;
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        if l.page == 5 && !l.architecture() {
+            area=area.child(label("No forward pass captured. Showing recorded events. Include the model call when using Visualize.",p.gold));
+        }
         if !l.notice.is_empty() {
             area = area.child(label(l.notice.clone(), p.gold));
         }

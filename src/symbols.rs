@@ -49,7 +49,17 @@ thread_local! {
     static IMAGES: std::cell::RefCell<HashMap<&'static str, Arc<Image>>> = Default::default();
 }
 
-pub fn icon(path: &Path, folder: Option<bool>) -> AnyElement {
+pub fn icon(theme: &str, path: &Path, folder: Option<bool>) -> AnyElement {
+    if theme == "AXON" {
+        let (name, color) = match folder {
+            Some(open) => (
+                if open { "folder-open" } else { "folder" },
+                theme::palette().gold,
+            ),
+            None => project::tree::file_icon(path),
+        };
+        return ui::icon(name, color).into_any_element();
+    }
     let key = THEME.lookup(path, folder);
     let image = IMAGES.with_borrow_mut(|cache| {
         cache

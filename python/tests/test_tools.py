@@ -1,9 +1,12 @@
+import base64
+import io
 import json
 import subprocess
 import sys
 from pathlib import Path
 
 import nbformat
+from PIL import Image
 
 root = Path(__file__).parents[2]
 
@@ -60,6 +63,27 @@ def test_math():
     images = tool("math_render", items)
     assert set(images) == set(items)
     assert all(v.startswith("iVBOR") for v in images.values())
+
+
+def test_equation_layout():
+    fraction = r"\frac{1}{x_i}"
+    block = f"$${fraction}$$"
+    matrix = r"$$\begin{matrix}1&22\\333&4\end{matrix}$$"
+    brackets = matrix.replace("matrix", "bmatrix")
+    parens = matrix.replace("matrix", "pmatrix")
+    product = brackets.replace("$$\\begin", "$$W = \\begin").replace("}$$", "}x$$")
+    items = [fraction, block, matrix, brackets, parens, product]
+    invalid = [r"\input{bad}", r"\begin{bmatrix}1\end{pmatrix}", "x" * 1025]
+    images = tool("math_render", items + invalid)
+    assert set(images) == set(items)
+
+    def alpha(expr):
+        return Image.open(io.BytesIO(base64.b64decode(images[expr]))).getchannel("A")
+
+    assert alpha(block).height > alpha(fraction).height
+    assert alpha(block).getextrema() == (0, 255)
+    assert alpha(matrix).width < alpha(brackets).width < alpha(product).width
+    assert alpha(brackets).tobytes() != alpha(parens).tobytes()
 
 
 def test_notebook_completion_worker(tmp_path):

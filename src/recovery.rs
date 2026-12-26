@@ -51,7 +51,7 @@ pub struct Comparison {
     pub recovered: bool,
 }
 
-fn sources(book: &Book, text: bool) -> String {
+pub(crate) fn sources(book: &Book, text: bool) -> String {
     let mut out = String::new();
     for (i, cell) in book.cells.iter().enumerate() {
         if !text {
@@ -62,7 +62,7 @@ fn sources(book: &Book, text: bool) -> String {
     out
 }
 
-fn differences(before: &str, after: &str) -> Vec<String> {
+pub(crate) fn differences(before: &str, after: &str) -> Vec<String> {
     if before == after {
         return vec!["Sources match.".into()];
     }

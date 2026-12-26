@@ -289,15 +289,25 @@ class Bridge:
         mode = m.get("mode", "normal")
         tracing = mode in ("visualize", "inspect", "metrics")
         if tracing:
-            self.lens(
-                dict(
-                    cmd="begin",
-                    mode=mode,
-                    intent=m.get("intent"),
-                    limit=m.get("limit", 2048),
-                    budget=m.get("budget", 512),
+            try:
+                self.lens(
+                    dict(
+                        cmd="begin",
+                        mode=mode,
+                        intent=m.get("intent"),
+                        limit=m.get("limit", 2048),
+                        budget=m.get("budget", 512),
+                    )
                 )
-            )
+            except ValueError as exc:
+                # No cell ran. Clear stale replay and surface the setup error
+                # in Lens before the normal warning stops the queue.
+                emit(
+                    "lens",
+                    key=key,
+                    data={"mode": mode, "trace": [], "failure": str(exc)},
+                )
+                raise
         emit("busy", key=key, mode=mode)
         reply = {}
         start = time.perf_counter()
@@ -329,7 +339,11 @@ class Bridge:
                         )
                     emit("lens", key=key, data=data)
                 except ValueError as exc:
-                    emit("lens", key=key, data={"trace": [], "failure": str(exc)})
+                    emit(
+                        "lens",
+                        key=key,
+                        data={"mode": mode, "trace": [], "failure": str(exc)},
+                    )
         if mode == "normal" and m.get("lens_open") and reply["status"] != "ok":
             emit(
                 "lens",

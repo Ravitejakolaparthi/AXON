@@ -303,3 +303,38 @@ pred = model.predict(X)
     assert "error" in until("lens")[-1]["data"]["ml"]
     send(code="assert 'torch' not in sys.modules and len(In)==3")
     assert until()[-1]["status"] == "ok"
+
+
+def test_visualize_network_with_comparison_and_partial_failure(kernel):
+    send, until = kernel
+    send(
+        code="""import torch
+projection = torch.nn.Linear(7, 4)
+samples = torch.randn(2, 7)"""
+    )
+    until()
+    send(
+        code="""embedding = projection(samples)
+left = torch.sin(embedding)
+right = torch.sigmoid(embedding)
+(left * right).mean().backward()
+torch.allclose(left, right)""",
+        mode="visualize",
+        limit=384,
+        budget=256,
+    )
+    data = next(e["data"] for e in until() if e["event"] == "lens")
+    assert data["mode"] == "visualize"
+    assert data["comparisons"][0]["left"] == "left"
+    layer = next(e for e in data["trace"] if e["phase"] == "layer")
+    assert layer["output"]["gradient_snapshot"]["shape"] == [2, 4]
+    send(
+        code="scores = projection(samples)\nraise ValueError('after forward')",
+        mode="visualize",
+    )
+    data = next(e["data"] for e in until() if e["event"] == "lens")
+    assert data["mode"] == "visualize" and "after forward" in data["failure"]
+    assert any(e["phase"] == "layer" for e in data["trace"])
+    send(code="def later(x): return projection(x)", mode="visualize")
+    data = next(e["data"] for e in until() if e["event"] == "lens")
+    assert data["mode"] == "visualize" and data["trace"] == []

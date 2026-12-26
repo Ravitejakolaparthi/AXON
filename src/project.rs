@@ -160,6 +160,7 @@ impl Axon {
         self.project.selected = path.clone();
         self.project.expanded.insert(path);
         self.side = 1;
+        self.refresh_branch(cx);
         self.zen = false;
         self.message.clear();
         self.refresh_project(true, cx);
@@ -241,6 +242,9 @@ impl Axon {
             });
         })
         .detach();
+    }
+    pub fn result_path(&self, value: &str) -> Option<&Path> {
+        self.project.hits.get(value).map(|hit| hit.path.as_path())
     }
     pub fn select_result(&mut self, value: &str, cx: &mut Context<Self>) {
         if let Some(hit) = self.project.hits.get(value).cloned() {

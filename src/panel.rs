@@ -371,6 +371,12 @@ impl Lens {
         self.playing = false;
     }
 
+    pub fn show_architecture(&mut self) {
+        self.playing = false;
+        self.network_page = 5;
+        self.page = 5;
+    }
+
     pub fn network_tab(&self) -> usize {
         match self.network_page {
             1 | 2 => self.network_page,
@@ -1384,6 +1390,9 @@ impl Axon {
                     .border_color(rgb(if current { active_color } else { p.side }))
                     .text_color(rgb(if current { active_color } else { p.sub }))
                     .child(name)
+                    .when(i == 0 && l.object["comparisons"].is_array(), |r| {
+                        r.child(icon("scan", p.cyan).size(px(12.)))
+                    })
                     .when(i == 3 && findings > 0, |r| {
                         r.child(label(findings.to_string(), p.gold).text_size(px(10.)))
                     })

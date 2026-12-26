@@ -232,36 +232,41 @@ pub fn apply(cfg: &Settings, cx: &mut App) {
         p.accent = cfg.primary & 0xffffff
     }
     CURRENT.set(p);
-    let t = component::Theme::global_mut(cx);
-    t.mono_font_family = cfg.font_family.clone().into();
-    t.mono_font_size = px(cfg.font_size);
-    t.colors.foreground = rgb(p.text).into();
-    t.colors.background = rgb(p.side).into();
-    t.colors.muted_foreground = rgb(p.sub).into();
-    t.colors.input = rgb(p.border).into();
-    t.colors.popover = rgb(p.raised).into();
-    t.colors.popover_foreground = rgb(p.text).into();
-    t.colors.accent = rgb(p.selected).into();
-    t.tokens.accent = t.colors.accent.into();
-    t.colors.accent_foreground = rgb(p.text).into();
-    t.colors.blue = rgb(p.blue).into();
-    t.colors.caret = rgb(p.accent).into();
-    t.colors.selection = rgb(p.selected).into();
-    let h = Arc::make_mut(&mut t.highlight_theme);
-    h.name = cfg.theme.clone();
-    let style = &mut h.style;
-    style.editor_foreground = Some(rgb(p.text).into());
-    style.editor_background = Some(rgb(p.paper).into());
-    style.editor_gutter_background = Some(rgb(p.paper).into());
-    style.editor_line_number = Some(rgb(p.comment).into());
-    style.editor_active_line_number = Some(rgb(p.accent).into());
-    style.editor_active_line = Some(rgb(p.raised).into());
-    let mut syntax = serde_json::Map::new();
-    for (token, base) in tokens(p) {
-        let color = cfg.syntax.get(token).and_then(|x| hex(x)).unwrap_or(base);
-        syntax.insert(token.into(), json!({"color":format!("#{color:06x}"), "font_style": if token.starts_with("comment") {Some("italic")}else{None}}));
-    }
-    style.syntax = serde_json::from_value(V::Object(syntax)).expect("valid syntax palette");
+    // GPUI Kit reconciles its color tokens and base widgets only on update.
+    component::Theme::update(cx, |t| {
+        t.mono_font_family = cfg.font_family.clone().into();
+        t.mono_font_size = px(cfg.font_size);
+        t.colors.foreground = rgb(p.text).into();
+        t.colors.background = rgb(p.side).into();
+        t.colors.muted_foreground = rgb(p.sub).into();
+        t.colors.input = rgb(p.border).into();
+        t.colors.border = rgb(p.border).into();
+        t.colors.ring = rgb(p.accent).into();
+        t.colors.scrollbar_thumb = rgb(p.border).into();
+        t.colors.scrollbar_thumb_hover = rgb(p.comment).into();
+        t.colors.popover = rgb(p.raised).into();
+        t.colors.popover_foreground = rgb(p.text).into();
+        t.colors.accent = rgb(p.selected).into();
+        t.colors.accent_foreground = rgb(p.text).into();
+        t.colors.blue = rgb(p.blue).into();
+        t.colors.caret = rgb(p.accent).into();
+        t.colors.selection = rgb(p.selected).into();
+        let h = Arc::make_mut(&mut t.highlight_theme);
+        h.name = cfg.theme.clone();
+        let style = &mut h.style;
+        style.editor_foreground = Some(rgb(p.text).into());
+        style.editor_background = Some(rgb(p.paper).into());
+        style.editor_gutter_background = Some(rgb(p.paper).into());
+        style.editor_line_number = Some(rgb(p.comment).into());
+        style.editor_active_line_number = Some(rgb(p.accent).into());
+        style.editor_active_line = Some(rgb(p.raised).into());
+        let mut syntax = serde_json::Map::new();
+        for (token, base) in tokens(p) {
+            let color = cfg.syntax.get(token).and_then(|x| hex(x)).unwrap_or(base);
+            syntax.insert(token.into(), json!({"color":format!("#{color:06x}"), "font_style": if token.starts_with("comment") {Some("italic")}else{None}}));
+        }
+        style.syntax = serde_json::from_value(V::Object(syntax)).expect("valid syntax palette");
+    });
 }
 
 impl Axon {

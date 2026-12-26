@@ -44,10 +44,10 @@ pub fn text_bytes(book: &Book, original: Option<&[u8]>) -> Vec<u8> {
         text.into_bytes()
     }
 }
-/// A Markdown preview may read regular images below the document directory.
+/// Markdown and notebook previews may read regular files below the document directory.
 /// Resolve relative to an open directory without following symlinks, including
 /// intermediate components. Never block the worker on a FIFO.
-pub fn preview_image(root: &Path, relative: &Path) -> Option<Vec<u8>> {
+pub fn preview_bytes(root: &Path, relative: &Path) -> Option<Vec<u8>> {
     use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
     use std::io::Read;
     const MAX: u64 = 16 * 1024 * 1024;
@@ -358,7 +358,7 @@ mod tests {
     }
     #[test]
     fn preview_images_stay_under_the_document_directory() {
-        use super::preview_image;
+        use super::preview_bytes;
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("docs");
         fs::create_dir(&root).unwrap();
@@ -366,13 +366,13 @@ mod tests {
         fs::write(tmp.path().join("outside.png"), b"outside").unwrap();
         std::os::unix::fs::symlink(tmp.path(), root.join("link")).unwrap();
         assert_eq!(
-            preview_image(&root, "./plot.png".as_ref()).unwrap(),
+            preview_bytes(&root, "./plot.png".as_ref()).unwrap(),
             b"data"
         );
         for path in ["../outside.png", "link/outside.png", "."] {
-            assert!(preview_image(&root, path.as_ref()).is_none());
+            assert!(preview_bytes(&root, path.as_ref()).is_none());
         }
-        assert!(preview_image(&root, &tmp.path().join("outside.png")).is_none());
+        assert!(preview_bytes(&root, &tmp.path().join("outside.png")).is_none());
     }
     #[test]
     fn binary_and_links_are_not_followed() {

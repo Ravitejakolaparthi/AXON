@@ -1,4 +1,4 @@
-//! A single settings window with live previews. Apply advances the Cancel checkpoint.
+//! Changes preview live and save on close. Only Cancel restores the last applied settings.
 use super::*;
 use ui::*;
 
@@ -7,7 +7,7 @@ const PAGES: [Page; 6] = [
     (
         "Appearance",
         &[("Theme", 0), ("Typography", 4), ("Notebook cells", 7)],
-        "color theme colors editor font family size corner corners radius syntax typography icons symbols file folder",
+        "color theme colors editor font family size corner corners radius syntax typography icons file folder",
     ),
     (
         "Editor",
@@ -46,6 +46,8 @@ const BINDINGS: &[(&str, &str)] = &[
     ("Focus explorer", "Ctrl Shift E"),
     ("Quick open", "Ctrl P"),
     ("Search in files", "Ctrl Shift F"),
+    ("Git source control", "Ctrl Shift G"),
+    ("Commit staged files in Git message field", "Ctrl Enter"),
     ("Toggle sidebar", "Ctrl B"),
     ("Rename item", "F2"),
     ("Move to Trash", "Delete"),
@@ -72,6 +74,8 @@ fn pages(query: &str) -> Vec<usize> {
             if index == 0 {
                 keywords.push(' ');
                 keywords.push_str(&theme::THEMES.join(" ").to_lowercase());
+                keywords.push(' ');
+                keywords.push_str(&symbols::THEMES.join(" ").to_lowercase());
             }
             let hit = query.split_whitespace().all(|word| keywords.contains(word))
                 || index == 5
@@ -89,7 +93,7 @@ fn binding_match(name: &str, keys: &str, query: &str) -> bool {
 pub struct Preferences {
     sample: Entity<EditorState>,
     expanded: Option<usize>,
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
     baseline: Settings,
     original_mini: bool,
     pub(super) page: usize,
@@ -380,7 +384,7 @@ impl Axon {
             "escape" if !query.is_empty() => {
                 prefs.filter.update(cx, |f, cx| f.set_value("", w, cx))
             }
-            "escape" => self.finish_settings("Cancel", w, cx),
+            "escape" => self.finish_settings("OK", w, cx),
             "enter" if prefs.filter.focus_handle(cx).is_focused(w) => self.focus.focus(w, cx),
             "enter" if !matches.is_empty() => self.finish_settings("OK", w, cx),
             "s" if m.control => self.finish_settings("Apply", w, cx),
@@ -557,7 +561,7 @@ impl Axon {
                         )
                         .child(setting(
                             "Icon Theme",
-                            "File and folder icons in Explorer and editor tabs.",
+                            "File and folder icons in Explorer, tabs and search.",
                             choose("Icon theme", &cfg.icon_theme, cx),
                         ))
                         .child(section("Typography"))
@@ -812,10 +816,17 @@ impl Axon {
                         )
                     })
                     .child(
-                        label(self.message.clone(), p.sub)
-                            .text_size(px(11.))
-                            .truncate()
-                            .flex_1(),
+                        label(
+                            if changed && self.message.is_empty() {
+                                "Changes save on close".to_owned()
+                            } else {
+                                self.message.clone()
+                            },
+                            p.sub,
+                        )
+                        .text_size(px(11.))
+                        .truncate()
+                        .flex_1(),
                     )
                     .child(action("Cancel"))
                     .child(action("Apply"))
@@ -845,9 +856,10 @@ impl Axon {
                     .child(
                         hit("pref-close")
                             .child(icon("x", p.text).size(px(13.)))
-                            .on_click(
-                                cx.listener(|s, _, w, cx| s.finish_settings("Cancel", w, cx)),
-                            ),
+                            .tooltip(|w, cx| {
+                                component::tooltip::Tooltip::new("Save and close").build(w, cx)
+                            })
+                            .on_click(cx.listener(|s, _, w, cx| s.finish_settings("OK", w, cx))),
                     ),
             )
             .child(row().gap_0().flex_1().min_h_0().child(nav).child(pane));
@@ -870,6 +882,7 @@ mod tests {
     fn search_matches_commands_and_settings() {
         assert_eq!(super::pages("font family"), [0]);
         assert_eq!(super::pages("ayu dark"), [0]);
+        assert_eq!(super::pages("symbols"), [0]);
         assert_eq!(super::pages("open folder"), [5]);
         assert!(super::pages("xyz123").is_empty());
         assert_eq!(super::pages(""), [0, 1, 2, 3, 4, 5]);

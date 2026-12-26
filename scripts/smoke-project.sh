@@ -8,5 +8,8 @@ if command -v gio >/dev/null; then
     export XDG_DATA_HOME="$run_dir/data" GIO_USE_VFS=local AXON_TEST_TRASH=1 TMPDIR="$run_dir"
     mkdir -p "$XDG_DATA_HOME"
 fi
-AXON_HOME="$run_dir/settings" AXON_PROJECT_TEST=1 target/debug/axon "$run_dir" 2>&1 | tee "$run_dir/project.log"
+export AXON_HOME="$run_dir/settings" AXON_PROJECT_TEST=1
+target/debug/axon "$run_dir" 2>&1 | tee "$run_dir/project.log"
 grep -q 'AXON PROJECT PASS' "$run_dir/project.log"
+AXON_SETTINGS_REOPEN=1 target/debug/axon "$run_dir" 2>&1 | tee "$run_dir/reopen.log"
+grep -q 'AXON SETTINGS REOPEN PASS' "$run_dir/reopen.log"

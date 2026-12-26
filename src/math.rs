@@ -15,7 +15,7 @@ static MATH: LazyLock<regex::Regex> = LazyLock::new(|| {
 // removed at any time without touching notebook sources or saved outputs.
 const CACHE_LIMIT: u64 = 4 * 1024 * 1024;
 fn cache_path() -> PathBuf {
-    home().join("equations-v1.json")
+    home().join("equations-v2.json")
 }
 fn digest(value: &str) -> String {
     base64::Engine::encode(
@@ -107,7 +107,12 @@ impl Math {
             let Some(formula) = c.iter().skip(1).flatten().next() else {
                 return c[0].to_string();
             };
-            let value = formula.as_str();
+            // Normalize the three block delimiters to one cache key. The
+            // same TeX in a sentence needs different fractions and padding.
+            let display = c[0].starts_with("$$") || c[0].starts_with(r"\[") || c[0].starts_with("$[");
+            let tex = formula.as_str().trim();
+            let block = display.then(|| format!("$${tex}$$"));
+            let value = block.as_deref().unwrap_or(tex);
             if self.cache.len() < 512 && !self.cache.contains_key(value) {
                 let saved = if self.saved.is_empty() {
                     None
@@ -123,17 +128,25 @@ impl Math {
                 self.cache.insert(value.into(), saved);
             }
             let content = if let Some(Some(img)) = self.cache.get(value) {
+                // MathText renders at 2× resolution. GPUI's native Markdown
+                // parser honors image dimensions and vertical alignment. Only
+                // generated URLs and numbers go into these tags, never TeX.
+                let Ok(size) = imagesize::blob_size(&img.bytes) else {
+                    return c[0].to_owned();
+                };
+                let width = size.width.div_ceil(2);
+                let height = size.height.div_ceil(2);
                 let url = format!("axon://equation/{}", images.len());
                 images.insert(url.clone(), img.clone());
-                format!("![Equation]({url})")
+                format!(r#"<img src="{url}" alt="Equation" width="{width}" height="{height}" align="middle">"#)
             } else if self.loading.contains(value) {
                 // Avoid flashing a block of raw TeX while the first raster is built.
                 "⋯".to_owned()
             } else {
                 return c[0].to_owned();
             };
-            if c[0].starts_with("$$") || c[0].starts_with(r"\[") || c[0].starts_with("$[") {
-                format!("\n\n{content}\n\n")
+            if display {
+                format!("\n\n<p align=\"center\">{content}</p>\n\n")
             } else {
                 content
             }
@@ -203,6 +216,30 @@ mod tests {
         assert_eq!(math.pending, ["y"]);
     }
     #[test]
+    fn display_and_inline_layout_use_distinct_cached_tiles() {
+        let mut math = Math::default();
+        let text = r"Use $x$ or \(x\). $$ x $$ \[x\] $[x]$";
+        let (loading, _) = math.prepare(text);
+        assert_eq!(math.pending, ["x", "$$x$$"]);
+        assert_eq!(loading.matches(r#"<p align="center">⋯</p>"#).count(), 3);
+        // A 44 × 28 pixel raster occupies 22 × 14 logical pixels.
+        let png = "iVBORw0KGgoAAAANSUhEUgAAACwAAAAcCAYAAAAa/l2sAAAAPElEQVR4nO3OQQ0AIRAAseP8e1408JgQklZB18zM95D/duCUcE24JlwTrgnXhGvCNeGacE24JlwTrgnXNk6nBDR+tYH1AAAAAElFTkSuQmCC";
+        for value in math.cache.values_mut() {
+            *value = super::rich::decode_raster(png, super::ImageFormat::Png);
+        }
+        let (preview, images) = math.prepare(text);
+        assert_eq!(images.len(), 5);
+        assert!(preview.starts_with("Use <img "));
+        assert_eq!(preview.matches(r#"<p align="center"><img "#).count(), 3);
+        assert_eq!(
+            preview
+                .matches(r#"width="22" height="14" align="middle""#)
+                .count(),
+            5
+        );
+    }
+
+    #[test]
     fn preserves_code_and_escaped_dollars() {
         let mut math = Math::default();
         let text = "Price \\$5 and $x$.\n`$literal$`\n```py\n'$s$'\n```\n$[\ny\n]$\n\\[z\\]\n$$a$$";
@@ -214,6 +251,6 @@ mod tests {
         );
         math.loading.clear();
         assert_eq!(math.prepare(text).0, text);
-        assert_eq!(math.pending, ["x", "\ny\n", "z", "a"]);
+        assert_eq!(math.pending, ["x", "$$y$$", "$$z$$", "$$a$$"]);
     }
 }

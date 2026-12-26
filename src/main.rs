@@ -2,6 +2,7 @@ mod commands;
 #[cfg(feature = "ui-smoke")]
 mod edit_smoke;
 mod environments;
+mod git;
 mod harper;
 mod kernel;
 mod language;
@@ -49,6 +50,7 @@ struct Prompt {
     scroll: ScrollHandle,
 }
 struct Axon {
+    git: git::Git,
     math: math::Math,
     markdown_cache: std::collections::VecDeque<rich::Preview>,
     viewer: Option<plots::Viewer>,
@@ -110,6 +112,7 @@ impl Axon {
         let focus = cx.focus_handle();
         focus.focus(w, cx);
         let mut this = Self {
+            git: git::Git::default(),
             math: math::Math::open(),
             markdown_cache: Default::default(),
             viewer: None,
@@ -157,9 +160,17 @@ impl Axon {
             this.project.selected = path;
         }
         this.refresh_project(true, cx);
+        this.refresh_branch(cx);
         let weak = cx.weak_entity();
         w.on_window_should_close(cx, move |w, cx| {
             weak.update(cx, |s, cx| {
+                if s.prefs.is_some() {
+                    s.dialog = None;
+                    s.finish_settings("OK", w, cx);
+                    if s.prefs.is_some() {
+                        return false;
+                    }
+                }
                 if let Some(i) = s.tabs.iter().position(|t| t.dirty || t.saving) {
                     s.active = i;
                     s.prompt(
@@ -240,6 +251,11 @@ impl Axon {
                     }
                     if s.side == 1 {
                         s.refresh_project(false, cx)
+                    }
+                    if s.side == 4 && s.dialog.is_none() {
+                        s.refresh_git(cx);
+                    } else if s.side != 4 {
+                        s.refresh_branch(cx);
                     }
                     if s.rss != rss {
                         s.rss = rss;
@@ -675,6 +691,10 @@ fn main() {
                 #[cfg(feature = "ui-smoke")]
                 if std::env::var_os("AXON_EDIT_TEST").is_some() {
                     edit_smoke::start(view.clone(), w, cx)
+                }
+                #[cfg(feature = "ui-smoke")]
+                if std::env::var_os("AXON_GIT_TEST").is_some() {
+                    git::smoke::start(view.clone(), w, cx);
                 }
                 #[cfg(feature = "ui-smoke")]
                 if std::env::var_os("AXON_PROJECT_TEST").is_some() {

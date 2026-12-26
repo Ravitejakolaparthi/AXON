@@ -76,7 +76,9 @@ pub const COMMANDS: &[&str] = &[
     "Lens",
     "Files",
     "Outline",
-    "History",
+    "Source Control",
+    "Git refresh",
+    "Git repositories",
     "Zen",
     "Sidebar",
     "Minimap",
@@ -166,6 +168,8 @@ impl Axon {
                     "Compare tensors" => "actual, reference [, rtol, atol]",
                     "Inspect" => "Variable, gradient or comparison call",
                     "Search in files" => "Search text across the workspace",
+                    "Git create branch" => "New branch name",
+                    "Git find commit" => "Search loaded commits by subject, author or hash",
                     "New file" => "train.py",
                     "New folder" => "Folder name",
                     "Commands" => "Type a command",
@@ -246,6 +250,9 @@ impl Axon {
                         | "Harper suggestions"
                         | "Syntax colors"
                         | "Commands"
+                        | "Git switch branch"
+                        | "Git filter commits"
+                        | "Git find commit"
                         | "Recover"
                         | "Terminal shell"
                         | "Quick open"
@@ -283,6 +290,11 @@ impl Axon {
             self.current().editing = false;
         }
         match kind {
+            k if k.starts_with("Git ")
+                && (k == "Git create branch" || d.options.contains(&value)) =>
+            {
+                self.git_submit(k, value, w, cx)
+            }
             "Plot actions" | "Workspace actions" | "Terminal actions" | "Commands" | "Settings"
             | "Close window" | "Close tab"
                 if COMMANDS.contains(&value.as_str()) || d.options.contains(&value) =>
@@ -535,6 +547,25 @@ impl Axon {
             if m.alt { "alt-" } else { "" },
             k
         );
+        if self.git_key(&key, w, cx) {
+            cx.stop_propagation();
+            w.prevent_default();
+            cx.notify();
+            return;
+        }
+        if self.git_input_focused(w, cx) {
+            return;
+        }
+        if self.side == 4
+            && self.git.reviewing()
+            && !self.terminal_focus.is_focused(w)
+            && !matches!(
+                key.as_str(),
+                "ctrl-shift-g" | "ctrl-shift-p" | "ctrl-shift-e" | "ctrl-p" | "ctrl-o" | "ctrl-`"
+            )
+        {
+            return;
+        }
         if self.project.menu.take().is_some() {
             cx.notify();
             if k == "escape" {
@@ -613,6 +644,7 @@ impl Axon {
             "ctrl-p" => "Quick open",
             "ctrl-shift-p" | "f1" => "Commands",
             "ctrl-shift-e" => "Focus explorer",
+            "ctrl-shift-g" => "Source Control",
             "ctrl-tab" | "ctrl-pagedown" => "Next tab",
             "ctrl-shift-tab" | "ctrl-pageup" => "Previous tab",
             "ctrl-shift-t" => "Reopen closed tab",
@@ -857,6 +889,9 @@ impl Axon {
             }
         }
         if tasks.is_empty() {
+            if mode == "visualize" {
+                self.message = "Select a code cell that runs a PyTorch forward pass.".into();
+            }
             return;
         }
         if self.tab().queue.len() + tasks.len() > 8192 {
@@ -869,8 +904,14 @@ impl Axon {
             }
             self.right = true;
             self.zen = false;
-            self.current().lens.page = 3;
-            self.current().lens.playing = false;
+            let lens = &mut self.current().lens;
+            if mode == "visualize" {
+                lens.show_architecture();
+                lens.revision += 1;
+            } else {
+                lens.page = 3;
+                lens.playing = false;
+            }
         }
         if matches!(mode, "inspect" | "visualize") {
             self.message = format!(
@@ -896,7 +937,15 @@ impl Axon {
                 {
                     continue;
                 }
-                t.inflight = Some((key, lines(&task["code"])));
+                let visualize = task["mode"] == "visualize";
+                t.inflight = Some(CellRun {
+                    key,
+                    source: lines(&task["code"]),
+                    visualize,
+                });
+                if visualize {
+                    t.lens.show_architecture();
+                }
                 if t.tx.is_none() {
                     t.state = "Starting".into()
                 }
@@ -1098,7 +1147,11 @@ impl Axon {
             ),
             "Commands" => self.prompt(
                 cmd,
-                COMMANDS.iter().map(|s| s.to_string()).collect(),
+                COMMANDS
+                    .iter()
+                    .chain(self.git_commands())
+                    .map(|s| s.to_string())
+                    .collect(),
                 "",
                 w,
                 cx,
@@ -1241,13 +1294,10 @@ impl Axon {
                 self.project.focus.focus(w, cx);
                 self.refresh_project(false, cx);
             }
-            "Outline" | "History" | "Variables" => {
-                self.side = match cmd {
-                    "Files" => 1,
-                    "Outline" => 2,
-                    "Variables" => 3,
-                    _ => 4,
-                };
+            "Source Control" => self.git_action(cmd, w, cx),
+            command if command.starts_with("Git ") => self.git_action(cmd, w, cx),
+            "Outline" | "Variables" => {
+                self.side = if cmd == "Outline" { 2 } else { 3 };
                 if cmd == "Variables" && self.tab().tx.is_some() {
                     self.send(json!({"cmd":"variables"}), cx)
                 }

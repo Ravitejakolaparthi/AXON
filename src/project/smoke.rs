@@ -9,6 +9,23 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
 }
 
 async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
+    if std::env::var_os("AXON_SETTINGS_REOPEN").is_some() {
+        cx.background_executor()
+            .timer(Duration::from_millis(400))
+            .await;
+        cx.update(|_, cx| {
+            let cfg = &view.read(cx).settings;
+            assert_eq!(cfg.theme, "Nord");
+            assert_eq!(cfg.icon_theme, "AXON");
+            assert_eq!(cfg.font_size, 16.);
+            assert_eq!(theme::palette().name, "Nord");
+            assert_eq!(component::Theme::global(cx).mono_font_size, px(16.));
+            eprintln!("AXON SETTINGS REOPEN PASS");
+            cx.quit();
+        })
+        .unwrap();
+        return;
+    }
     if std::env::var_os("AXON_WRITING_TEST").is_some() {
         return writing(view, cx).await;
     }
@@ -182,7 +199,8 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
         w.on_next_frame(|_, _| eprintln!("PROJECT SETTINGS"));
     })
     .unwrap();
-    cx.background_executor().timer(wait(2600)).await;
+    cx.background_executor().timer(wait(600)).await;
+    exercise_settings(&view, cx).await;
     for _ in 0..5 {
         cx.update(|w, cx| key("down", w, cx)).unwrap();
         cx.background_executor().timer(wait(190)).await;
@@ -191,17 +209,18 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
         let initial = view.read(cx).settings.font_size;
         view.update(cx, |s, cx| s.adjust("Font size", 1, w, cx));
         key("escape", w, cx);
-        assert_eq!(view.read(cx).settings.font_size, initial);
+        assert_eq!(view.read(cx).settings.font_size, initial + 1.);
+        assert_eq!(Settings::load().font_size, initial + 1.);
         key("ctrl-k", w, cx);
         key("ctrl-s", w, cx);
         assert!(view.read(cx).prefs.is_some());
         view.update(cx, |s, cx| {
             s.adjust("Font size", 1, w, cx);
             s.finish_settings("Apply", w, cx);
-            assert_eq!(Settings::load().font_size, initial + 1.);
+            assert_eq!(Settings::load().font_size, initial + 2.);
             s.adjust("Font size", 1, w, cx);
             s.finish_settings("Cancel", w, cx);
-            assert_eq!(s.settings.font_size, initial + 1.);
+            assert_eq!(s.settings.font_size, initial + 2.);
             s.persist();
             assert_eq!(Session::load().roots, vec![root.clone()]);
             s.project.menu = Some(point(px(145.), px(230.)));
@@ -412,4 +431,76 @@ async fn writing(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
         cx.quit();
     })
     .unwrap();
+}
+
+// Hit the actual controls so a miswired title-bar button fails this check.
+async fn exercise_settings(view: &Entity<Axon>, cx: &mut AsyncWindowContext) {
+    for (target, index) in [
+        ("Color theme", 1),
+        ("Nord", 4),
+        ("Icon theme", 3),
+        ("AXON", 1),
+        ("Close", 0),
+        ("Reopen", 0),
+        ("Icon theme", 3),
+        ("Symbols", 0),
+        ("Cancel", 2),
+        ("Reopen", 0),
+    ] {
+        cx.update(|w, cx| {
+            if target == "Reopen" {
+                key("ctrl-,", w, cx);
+                return;
+            }
+            let s = view.read(cx);
+            let scroll = &s.prefs.as_ref().expect("Settings open").scroll;
+            let pane = scroll.bounds();
+            let position = match target {
+                "Close" => {
+                    let size = w.viewport_size();
+                    let right =
+                        (size.width + (size.width - px(36.)).clamp(px(320.), px(886.))) / 2.;
+                    let top =
+                        (size.height - (size.height - px(48.)).clamp(px(280.), px(726.))) / 2.;
+                    point(right - px(20.), top + px(16.))
+                }
+                "Cancel" => point(pane.right() - px(201.), pane.bottom() + px(25.)),
+                "Color theme" | "Icon theme" => {
+                    assert!(s.dialog.is_none());
+                    let row = scroll.bounds_for_item(index).unwrap();
+                    point(row.right() - px(32.), row.center().y)
+                }
+                _ => {
+                    let d = s.dialog.as_ref().expect("picker should open");
+                    assert_eq!(s.choices(cx)[index], target);
+                    d.scroll.bounds_for_item(index).unwrap().center()
+                }
+            };
+            edit_smoke::click_at(position, 1, w, cx);
+        })
+        .unwrap();
+        cx.background_executor()
+            .timer(Duration::from_millis(200))
+            .await;
+        cx.update(|_, cx| {
+            let s = view.read(cx);
+            match target {
+                "Nord" => assert_eq!(theme::palette().name, "Nord"),
+                "AXON" | "Symbols" => assert_eq!(s.settings.icon_theme, target),
+                "Close" | "Cancel" => {
+                    assert!(s.prefs.is_none(), "{}", s.message);
+                    assert_eq!(s.settings.theme, "Nord");
+                    assert_eq!(s.settings.icon_theme, "AXON");
+                    assert_eq!(Settings::load().theme, "Nord");
+                    assert_eq!(Settings::load().icon_theme, "AXON");
+                    let t = component::Theme::global(cx);
+                    assert_eq!(t.tokens.background.color, t.colors.background);
+                    assert_eq!(t.tokens.popover.color, t.colors.popover);
+                }
+                "Reopen" => assert!(s.prefs.is_some()),
+                _ => assert_eq!(s.dialog.as_ref().map(|d| d.kind.as_str()), Some(target)),
+            }
+        })
+        .unwrap();
+    }
 }

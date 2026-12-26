@@ -11,13 +11,15 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [x] Add rounded notebook cells, inset panels, five theme presets with Carbon as the default, per-token color overrides and embedded JetBrains Mono with a font picker.
 - [x] Integrate Alacritty PTYs, tabs, resizable splits, scrollback search, selection, copy, paste, shell choice and terminal focus handling.
 - [x] Add a multi-root explorer, native file and folder choosers, project and tab shortcuts, recursive expansion, safe file operations, workspace search and text editing.
-- [x] Add a rounded, categorized settings popup with live previews, search, per-page defaults and Apply and Cancel.
+- [x] Add a rounded, categorized settings popup with live previews, search, per-page defaults, save on close and explicit Cancel. Verify persistence after restart.
+- [x] Replace the execution History panel with Git source control. Show local and remote branches, commit graphs, file and notebook diffs, staging, commits, fetch, fast-forward pull and confirmed push.
+- [ ] Add hunk staging, a three-way conflict editor, stash management and remote authentication tests against a hosted repository.
 - [ ] Add a keybinding editor, Git ignore support, incremental indexing, cross-filesystem moves and desktop-specific picker and Trash testing.
 - [ ] Add full keyboard accessibility, panel docking, shell integration for command navigation, URL detection and richer terminal input method support.
 
 ## 2–4 · Editor and notebooks
 
-- [x] Offer Symbols and AXON file icons in Settings, Explorer and tabs.
+- [x] Preview Symbols and AXON in Settings and use the selected icons in Explorer, tabs, Quick Open and search results.
 - [x] Preview Markdown files in a standalone pane or beside unsaved source, including local PNG and JPEG images.
 - [x] Integrate Harper spelling, grammar diagnostics and undoable fixes in the active source editor.
 - [ ] Synchronize Markdown pane scrolling and add Harper dictionary and ignore controls.
@@ -29,6 +31,7 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [x] Integrate Python environment selection, queues, standard Jupyter outputs, stream handling, stdin, plots, kernel lifecycle and crash recovery.
 - [x] Size cells to the editor pane and displayed lines. Check vertical scrolling, wrapping after resize and keyboard navigation in tall cells.
 - [x] Prepare Markdown on open, reuse parsed previews and cache rendered equations. Exercise real pointer events, typing, undo and preview with notebook copies.
+- [x] Align inline math with prose, center display equations, and render full-size display fractions and distinct matrix delimiters.
 - [x] Add native Markdown, equations, a minimap, Tree-sitter, Ruff and notebook-wide Jedi requests.
 - [x] Fix the notebook footer buttons and verify insertion and focus with native pointer events.
 - [x] Connect Pyrefly to the caret menu and hover popover, with cross-cell type inference and PyTorch and NumPy tensor shapes.
@@ -50,6 +53,7 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [x] Add Carbon's compact Code / Lens workspace, dark neutral panels and warm Python syntax. Keep saved preferences and Ayu outlines.
 - [x] Keep Network, Tensor and Diagnostics together. Switch to scikit-learn from the Lens title and return to the previous view.
 - [x] Check numerical stability and peak sampled tanh saturation. Exclude untouched parameters from previous cells in the gradient chart.
+- [x] Keep Visualize on Architecture through recording, comparisons and partial failures. Show empty capture guidance and preserve explicit Tensor inspection.
 - [x] Render the recorded forward graph with parallel branches, joins, residual edges, reused layers and output ports. Support pan, zoom, Fit and frame-by-frame forward and backward animation.
 - [x] Inspect recorded activations, direct parameters and gradients. Check multi-output and in-place view gradients against plain PyTorch.
 - [ ] Validate alias provenance across tensor subclasses, fused and compiled execution. Distinguish multiple backwards through one retained graph and test CUDA workloads.

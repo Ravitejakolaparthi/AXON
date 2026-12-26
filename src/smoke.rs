@@ -254,12 +254,16 @@ b = right(h).sigmoid()
 combined = a * b + h
 scores = head(combined)
 objective = scores.square().mean()
-objective.backward()"#));
+objective.backward()
+torch.allclose(a, b)"#));
                     t.refresh();
                     t.jump(t.book.cells.len()-1);
-                    t.lens.network_page=5;
+                    // Start from Tensor with Tensor flow as the last network subview.
+                    t.lens.page=0;
+                    t.lens.network_page=1;
                     t.lens.wide=true;
-                    s.action("Visualize",w,cx)
+                    s.action("Visualize",w,cx);
+                    assert_eq!(s.tab().lens.page,5);
                 })).unwrap();
                 for _ in 0..160 {
                     cx.background_executor().timer(Duration::from_millis(200)).await;
@@ -269,7 +273,11 @@ objective.backward()"#));
                 cx.update(|w,cx|{
                     let width=f32::from(w.viewport_size().width);
                     let panel=view.read(cx).lens_width(width);
-                    let (x,y)=view.read(cx).tab().lens.graph_point("right",panel);
+                    let lens=&view.read(cx).tab().lens;
+                    assert_eq!(lens.page,5);
+                    assert_eq!(lens.network_tab(),5);
+                    assert_eq!(lens.object["comparisons"][0]["left"],"a");
+                    let (x,y)=lens.graph_point("right",panel);
                     crate::edit_smoke::click_at(point(px(width-8.-panel+x+14.),px(236.+y)),1,w,cx)
                 }).unwrap();
                 cx.background_executor().timer(Duration::from_millis(350)).await;
