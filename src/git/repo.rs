@@ -2,9 +2,7 @@
 //! names, and revision arguments are obtained from Git, never a shell.
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    ffi::{OsStr, OsString},
     io::Read,
-    os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -181,6 +179,21 @@ pub fn branch_label(dir: &Path) -> Option<String> {
         .ok()
 }
 
+fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        Ok(PathBuf::from(OsStr::from_bytes(bytes)))
+    }
+    #[cfg(windows)]
+    {
+        Ok(PathBuf::from(
+            std::str::from_utf8(bytes).context("Git path is not valid UTF-8")?,
+        ))
+    }
+}
+
 fn status(root: &Path) -> Result<Snapshot> {
     let bytes = run(
         root,
@@ -231,9 +244,9 @@ fn status(root: &Path) -> Result<Snapshot> {
             .nth(count - 1)
             .context("Invalid Git status")?;
         let old = if kind == b'2' {
-            Some(PathBuf::from(OsStr::from_bytes(
+            Some(path_from_bytes(
                 fields.next().context("Missing rename source")?,
-            )))
+            )?)
         } else {
             None
         };
@@ -243,7 +256,7 @@ fn status(root: &Path) -> Result<Snapshot> {
             _ => (field[2] as char, field[3] as char),
         };
         s.changes.push(Change {
-            path: PathBuf::from(OsStr::from_bytes(path)),
+            path: path_from_bytes(path)?,
             old,
             index,
             index_oid: if index == '.' {
@@ -344,9 +357,7 @@ pub fn inspect(dir: &Path, scope: Option<&str>, limit: usize) -> Result<Option<S
         Err(err) if err.to_string().contains("not a git repository") => return Ok(None),
         Err(err) => return Err(err),
     };
-    let root = PathBuf::from(OsString::from_vec(
-        raw.strip_suffix(b"\n").unwrap_or(&raw).to_vec(),
-    ));
+    let root = path_from_bytes(raw.strip_suffix(b"\n").unwrap_or(&raw))?;
     let mut s = status(&root)?;
     s.remotes = text(&root, &["remote"])?
         .lines()

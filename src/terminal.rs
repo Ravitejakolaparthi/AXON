@@ -663,6 +663,7 @@ pub fn smoke(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::{Duration, Msg, Session, Settings, TermMode, WindowSize};
+    #[cfg(unix)]
     #[test]
     fn project_terminal_inherits_the_selected_virtual_environment() {
         let root = tempfile::tempdir().unwrap();
