@@ -33,6 +33,10 @@ pub struct Study {
     pub active: Run,
     pub baseline: Option<(String, Run)>,
     pub audit: V,
+    pub registered: u64,
+    pub guards: BTreeMap<String, Vec<String>>,
+    pub checks: BTreeMap<String, V>,
+    pub history: V,
     pub section: usize,
     pub focus: String,
     pub cursor: Option<usize>,
@@ -46,6 +50,8 @@ pub struct Run {
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Capture {
     pub cell: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<String>,
     pub metrics: BTreeMap<String, f64>,
     pub steps: Vec<Step>,
     pub intent: BTreeMap<String, String>,
@@ -176,6 +182,7 @@ impl Study {
         let steps = serde_json::from_value(data["steps"].take()).unwrap_or_default();
         self.active.captures.push(Capture {
             cell: key.to_string(),
+            record: None,
             metrics,
             steps,
             intent: serde_json::from_value(data["intent"].take()).unwrap_or_default(),
@@ -241,6 +248,13 @@ impl Axon {
         self.right = true;
         self.zen = false;
         let busy = self.tab().inflight.is_some();
+        let cell = self
+            .tab()
+            .book
+            .cells
+            .get(self.tab().current)
+            .filter(|c| c.kind() == "code")
+            .map(|c| c.key.clone());
         let l = &mut self.current().lens;
         l.page = 4;
         l.playing = false;
@@ -252,7 +266,46 @@ impl Axon {
             self.prompt(cmd, vec![], &value, w, cx);
         } else {
             match cmd {
-                "Audit dataset" => {
+                "Guard training cell" | "Remove pre-flight" => {
+                    study.section = 3;
+                    let Some(key) = cell else {
+                        study.feedback = "Select a training code cell.".into();
+                        return;
+                    };
+                    if busy {
+                        study.feedback = "Wait for execution to finish.".into();
+                        return;
+                    }
+                    if cmd == "Remove pre-flight" {
+                        study.guards.remove(&key);
+                        study.checks.remove(&key);
+                    } else {
+                        let value = study
+                            .guards
+                            .get(&key)
+                            .map(|n| n.join(" "))
+                            .unwrap_or_default();
+                        self.prompt(cmd, vec![], &value, w, cx);
+                    }
+                }
+                "Run history" => {
+                    study.section = 2;
+                    let mut files = fs::read_dir(home().join("run-history"))
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                        .filter_map(|e| e.file_name().into_string().ok())
+                        .filter(|n| n.ends_with(".json"))
+                        .collect::<Vec<_>>();
+                    files.sort_unstable_by(|a, b| b.cmp(a));
+                    if files.is_empty() {
+                        study.feedback = "No saved executions yet.".into();
+                    } else {
+                        self.prompt(cmd, files, "", w, cx);
+                    }
+                }
+                "Audit dataset" | "Register dataset" => {
                     study.section = 3;
                     self.prompt(cmd, vec![], "", w, cx);
                 }
@@ -316,18 +369,59 @@ impl Axon {
         value: &str,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
-        let study = &mut self.current().lens.study;
+        let t = self.current();
+        let study = &mut t.lens.study;
         if let Some((_, key, _)) = FIELDS.iter().find(|f| f.0 == cmd) {
             study.set(key, value)?;
             study.feedback = "Updated. Use Visualize to check the next execution.".into();
-        } else if cmd == "Audit dataset" {
-            let names = value.split_whitespace().collect::<Vec<_>>();
+        } else if matches!(
+            cmd,
+            "Audit dataset" | "Register dataset" | "Guard training cell"
+        ) {
             anyhow::ensure!(
-                matches!(names.len(), 1 | 2 | 4),
-                "Enter X, X y or X y X_valid y_valid separated by spaces."
+                t.inflight.is_none(),
+                "Wait for the current execution to finish."
             );
-            study.audit = json!({"pending":true});
-            self.send(json!({"cmd":"audit","names":names}), cx)
+            let names = value
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let action = match cmd {
+                "Guard training cell" => {
+                    anyhow::ensure!(
+                        matches!(names.len(), 4 | 5),
+                        "Enter model loss_fn X y [ids]."
+                    );
+                    let Some(cell) = t.book.cells.get(t.current).filter(|c| c.kind() == "code")
+                    else {
+                        anyhow::bail!("Choose a training cell.")
+                    };
+                    study.guards.insert(cell.key.clone(), names.clone());
+                    study
+                        .checks
+                        .insert(cell.key.clone(), json!({"pending":true}));
+                    "preflight"
+                }
+                "Register dataset" => {
+                    anyhow::ensure!(
+                        names.len() == 3,
+                        "Enter original features, labels and sample IDs."
+                    );
+                    "register"
+                }
+                _ => {
+                    anyhow::ensure!(
+                        matches!(names.len(), 1..=4 | 6),
+                        "Enter X, X y, or one or two sets of X y [ids]."
+                    );
+                    "audit"
+                }
+            };
+            study.section = 3;
+            if action != "preflight" {
+                study.audit = json!({"pending":true});
+            }
+            self.send(json!({"cmd":action,"names":names}), cx)
         } else {
             let path = run_path(&run_dir(), value)?;
             if cmd == "Save experiment" {

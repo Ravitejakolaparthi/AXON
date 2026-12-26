@@ -12,6 +12,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+import experiments
 import lens
 import training
 
@@ -234,6 +235,18 @@ def check_data():
             hits += want in kinds
         print("Data", want, sorted(kinds))
     print("Data faults", hits, "/", len(cases) - 1)
+
+    # Revisit the ambiguous case with a trusted reference and stable IDs.
+    source = dict(x=train, y=ids, keys=torch.arange(len(ids)))
+    names = list(source)
+    experiments.register(source, names)
+    order = torch.randperm(len(ids))
+    batch = {name: a[order] for name, a in source.items()}
+    assert not experiments.audit(batch, names, training.audit)["issues"]
+    batch["y"] = batch["y"].roll(1)
+    report = experiments.audit(batch, names, training.audit)
+    assert any(issue["kind"] == "target_permutation" for issue in report["issues"])
+    print("Registered IDs · joint shuffle passed · independent label shuffle detected")
 
 
 if __name__ == "__main__":

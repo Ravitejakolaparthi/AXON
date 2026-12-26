@@ -1,5 +1,6 @@
 """Local v1 JSON-lines bridge. The main thread exclusively owns all ZMQ sockets."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -8,6 +9,7 @@ import tempfile
 import threading
 import time
 import traceback
+import uuid
 from pathlib import Path
 from queue import Empty, Full, Queue
 
@@ -39,6 +41,7 @@ class Bridge:
         self.plot_style = None
         self.loaded = False
         self.cancel = False
+        self.previous = None
 
     def read(self):
         try:
@@ -54,6 +57,8 @@ class Bridge:
                             "inspect",
                             "compare",
                             "audit",
+                            "register",
+                            "preflight",
                             "ml",
                             "variables",
                             "interrupt",
@@ -124,6 +129,7 @@ class Bridge:
         self.km = self.client = self.directory = None
         self.plot_style = None
         self.loaded = False
+        self.previous = None
         try:
             if client is not None:
                 client.stop_channels()
@@ -229,6 +235,7 @@ class Bridge:
     def lens(self, m):
         if not self.loaded:
             src = Path(__file__).with_name("lens.py").read_text()
+            experiments = Path(__file__).with_name("experiments.py").read_text()
             ml = Path(__file__).with_name("ml.py").read_text()
             training = Path(__file__).with_name("training.py").read_text()
             self.execute(
@@ -236,6 +243,9 @@ class Bridge:
                 "get_ipython()._axon['_ml']=__import__('types').ModuleType('_ml')\n"
                 f"exec({ml!r},vars(get_ipython()._axon['_ml']))\n"
                 f"exec({training!r},vars(get_ipython()._axon['_training']))\n"
+                "get_ipython()._axon['_experiments']=__import__('types').ModuleType('_experiments')\n"
+                "get_ipython()._axon['_experiments']._numeric=get_ipython()._axon['_training'].numeric\n"
+                f"exec({experiments!r},vars(get_ipython()._axon['_experiments']))\n"
                 f"exec({src!r},get_ipython()._axon)"
             )
             self.loaded = True
@@ -260,10 +270,118 @@ class Bridge:
         )
         self.plot_style = palette
 
+    def check_batch(self, names):
+        try:
+            data = self.lens(dict(cmd="preflight", names=names))
+            if not data or not isinstance(data.get("preflight"), dict):
+                raise ValueError("No result from the kernel.")
+            return data["preflight"]
+        except ValueError as exc:
+            return {"error": str(exc)}
+
+    def snapshot(self, m, before):
+        try:
+            return self.lens(
+                dict(
+                    cmd="snapshot",
+                    before=before,
+                    environment=not before,
+                    datasets=(m.get("guard") or [])[2:],
+                )
+            ) or {"error": "No metadata returned"}
+        except ValueError as exc:
+            return {"error": str(exc)}
+
+    def start_record(self, m):
+        commit = None
+        try:
+            git = subprocess.run(
+                ["git", "rev-parse", "--verify", "HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=True,
+            )
+            commit = git.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return dict(
+            version=1,
+            previous=self.previous,
+            started_ns=time.time_ns(),
+            commit=commit,
+            notebook=m.get("notebook"),
+            cell=m["key"],
+            mode=m.get("mode", "normal"),
+            source=m["code"],
+            sha256=hashlib.sha256(m["code"].encode()).hexdigest(),
+            intent=m.get("intent"),
+            guard=m.get("guard"),
+            before=self.snapshot(m, True),
+        )
+
+    def finish_record(self, m, record, status, duration):
+        # Only the bridge chooses paths. Never derive filenames from notebook content.
+        folder = Path(m["history"])
+        stamp = time.strftime(
+            "%Y-%m-%d_%H-%M-%S", time.gmtime(record["started_ns"] // 10**9)
+        )
+        mode = (
+            record["mode"]
+            if record["mode"] in ("normal", "metrics", "inspect", "visualize")
+            else "run"
+        )
+        outcome = "ok" if status == "ok" else "failed"
+        name = f"{stamp}_{record['started_ns'] % 10**9:09}Z_{mode}_{outcome}_{uuid.uuid4().hex}.json"
+        after = self.snapshot(m, False)
+        record.update(
+            status=status,
+            seconds=duration,
+            after=after.get("state"),
+            metrics=after.get("metrics", {}),
+            environment=after.get("environment"),
+        )
+        errors = [v["error"] for v in (record["before"], after) if "error" in v]
+        for state in (record["before"].get("state"), record["after"]):
+            if state:
+                errors.extend(state.get("errors", []))
+        record["errors"] = errors
+        summary = dict(
+            file=name,
+            mode=record["mode"],
+            commit=record["commit"],
+            status=status,
+            errors=errors,
+            datasets=len((record["after"] or {}).get("datasets", {})),
+        )
+        try:
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with tempfile.NamedTemporaryFile(dir=folder, mode="w", delete=False) as f:
+                try:
+                    json.dump(record, f, allow_nan=False, indent=2)
+                    f.flush()
+                    os.fsync(f.fileno())
+                    os.replace(f.name, folder / name)
+                finally:
+                    Path(f.name).unlink(missing_ok=True)
+            self.previous = name
+        except (OSError, TypeError, ValueError) as exc:
+            self.previous = None
+            summary = {"error": str(exc)}
+        message = {}
+        if "error" in summary:
+            message["message"] = "Could not save run history · " + str(summary["error"])
+        elif errors:
+            message["message"] = "Incomplete run metadata · " + errors[0]
+        emit("history", key=m["key"], record=summary, **message)
+
     def handle(self, m):
         key = m["key"]
         self.cancel = False
         self.start(m["python"])
+        if m["cmd"] == "preflight":
+            emit("lens", key=key, data={"preflight": self.check_batch(m["names"])})
+            return
         if m["cmd"] != "run":
             try:
                 data = self.lens(m)
@@ -277,16 +395,34 @@ class Bridge:
                 data = {
                     "object": {"name": m.get("name", "Comparison"), "error": str(exc)}
                 }
+            if m["cmd"] in ("register", "audit") and "object" in data:
+                data = {"audit": data["object"]}
             if m["cmd"] == "ml" and "object" in data:
                 data = {"ml": data["object"]}
             emit("lens", key=key, data=data)
             return
+        result = None
+        if m.get("guard"):
+            result = self.check_batch(m["guard"])
+            emit("lens", key=key, data={"preflight": result, "automatic": True})
+            if result.get("ok") is not True or self.cancel:
+                emit(
+                    "warning",
+                    message="Pre-flight stopped the queue · "
+                    + result.get("error", "Check failed"),
+                )
+                return
         palette = m.get("plot_style", "ember")
         try:
             self.plots(palette)
         except ValueError as exc:
             emit("plot_warning", message="Plot setup failed • " + str(exc))
         mode = m.get("mode", "normal")
+        if not m.get("history"):
+            self.previous = None
+        record = self.start_record(m) if m.get("history") else None
+        if self.cancel:
+            return
         tracing = mode in ("visualize", "inspect", "metrics")
         if tracing:
             try:
@@ -308,6 +444,10 @@ class Bridge:
                     data={"mode": mode, "trace": [], "failure": str(exc)},
                 )
                 raise
+        if self.cancel:
+            if tracing:
+                self.lens(dict(cmd="end", code="", ok=False))
+            return
         emit("busy", key=key, mode=mode)
         reply = {}
         start = time.perf_counter()
@@ -344,6 +484,10 @@ class Bridge:
                         key=key,
                         data={"mode": mode, "trace": [], "failure": str(exc)},
                     )
+        if record is not None:
+            if result is not None:
+                record["preflight"] = result
+            self.finish_record(m, record, reply["status"], duration)
         if mode == "normal" and m.get("lens_open") and reply["status"] != "ok":
             emit(
                 "lens",

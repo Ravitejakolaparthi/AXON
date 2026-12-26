@@ -114,9 +114,73 @@ impl Axon {
             1 => area.child(self.gradient_history(cx)),
             2 => area.child(self.experiment_comparison(cx)),
             _ => {
-                area=area.child(card().child("Check live arrays")
-                    .child(label("Enter train features and labels, then optionally validation features and labels. Checks full rows for overlap, duplicates and conflicting targets.",p.sub))
-                    .child(button("Audit dataset","scan","Audit dataset",p.cyan,cx)));
+                let t = self.tab();
+                let key = t
+                    .book
+                    .cells
+                    .get(t.current)
+                    .map(|c| c.key.as_str())
+                    .unwrap_or("");
+                let mut guard=card().child(format!("Pre-flight · cell {}",t.current+1))
+                    .child(label("Test up to 32 rows on a model copy now and before each run of this cell. A failure stops the queue. Only use trusted model and loss code.",p.sub));
+                let mut controls = row().flex_wrap().child(button(
+                    "Guard training cell",
+                    "scan",
+                    "Guard training cell",
+                    p.cyan,
+                    cx,
+                ));
+                if let Some(names) = s.guards.get(key) {
+                    guard = guard.child(label(names.join("  "), p.text));
+                    controls =
+                        controls.child(button("Remove pre-flight", "", "Remove", p.gold, cx));
+                    if let Some(report) = s.checks.get(key) {
+                        if report["pending"] == true {
+                            guard = guard.child(label("Checking…", p.gold));
+                        } else if let Some(err) = report["error"].as_str() {
+                            guard = guard.child(label(err.to_owned(), p.red));
+                        } else if report["ok"] == true {
+                            guard = guard
+                                .child(label(
+                                    format!(
+                                        "Last check passed · {} rows · loss {} · {} gradients",
+                                        report["rows"],
+                                        number(&report["loss"]),
+                                        report["gradients"]
+                                    ),
+                                    p.green,
+                                ))
+                                .child(label(
+                                    format!(
+                                        "Output {} · {}",
+                                        report["shape"],
+                                        if report["identity_checked"] == true {
+                                            "IDs verified"
+                                        } else {
+                                            "IDs unchecked"
+                                        }
+                                    ),
+                                    p.sub,
+                                ));
+                            if let Some(missing) =
+                                report["missing"].as_array().filter(|a| !a.is_empty())
+                            {
+                                guard = guard.child(label(
+                                    format!(
+                                        "No gradient · {}",
+                                        missing.iter().map(fmt).collect::<Vec<_>>().join(", ")
+                                    ),
+                                    p.gold,
+                                ));
+                            }
+                        }
+                    }
+                }
+                area = area.child(guard.child(controls));
+                area=area.child(card().child("Dataset integrity")
+                    .child(label("Register X y ids before shuffling. Audit a batch or two splits with the same IDs. Registering again replaces the reference.",p.sub))
+                    .when(s.registered>0,|r|r.child(label(format!("{} reference samples",s.registered),p.cyan)))
+                    .child(row().flex_wrap().child(button("Register dataset","plus","Register",p.text,cx)).child(button("Audit dataset","scan","Audit dataset",p.cyan,cx))));
                 let data = &s.audit;
                 if data["pending"] == true {
                     return area.child(label("Scanning rows…", p.gold));
@@ -131,7 +195,14 @@ impl Axon {
                     for issue in issues {
                         area = area.child(card().child(label(fmt(&issue["message"]), p.gold)))
                     }
-                    area=area.child(label("Exact matches only. Check split provenance and label semantics separately.",p.sub));
+                    area = area.child(label(
+                        if data["identity_checked"] == true {
+                            "Compared each ID with the registered features and labels."
+                        } else {
+                            "IDs unchecked. Shuffled labels can pass this audit."
+                        },
+                        p.sub,
+                    ));
                 }
                 for (i, split) in data["splits"].as_array().into_iter().flatten().enumerate() {
                     let mut c = card().child(
@@ -320,6 +391,31 @@ impl Axon {
                 ),
                 p.cyan,
             ));
+        let history = &s.history;
+        let mut log=card().child("Local run history")
+            .child(label(if self.settings.run_history {"Saving cell source and experiment metadata locally. Source may include secrets."} else {"Automatic recording paused."},p.sub))
+            .child(row().flex_wrap().child(button("Run history","","Browse records",p.cyan,cx))
+                .child(button("Toggle run history","",if self.settings.run_history{"Pause"}else{"Enable"},p.gold,cx)));
+        if let Some(error) = history["error"].as_str() {
+            log = log.child(label(format!("Could not save · {error}"), p.red));
+        } else if history["file"].is_string() {
+            let commit = history["commit"]
+                .as_str()
+                .and_then(|v| v.get(..8))
+                .unwrap_or("no Git commit");
+            log = log.child(label(
+                format!(
+                    "Latest · {} · {commit} · {} datasets",
+                    fmt(&history["status"]),
+                    history["datasets"]
+                ),
+                p.text,
+            ));
+            for error in history["errors"].as_array().into_iter().flatten().take(3) {
+                log = log.child(label(fmt(error), p.gold));
+            }
+        }
+        area = area.child(log);
         if let Some((name, base)) = &s.baseline {
             area = area.child(label(
                 format!(

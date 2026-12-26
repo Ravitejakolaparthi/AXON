@@ -233,12 +233,64 @@ class Server:
                     raise RuntimeError(message["error"]["message"])
                 return message["result"]
 
+    def shapes(self, cells):
+        # LSP uses UTF-16 in the virtual module. GPUI counts characters per cell.
+        base = sum(c.count("\n") + 2 for c in cells[:-1])
+        lines = cells[-1].split("\n")
+
+        def local(pos):
+            i = pos["line"] - base
+            if not 0 <= i < len(lines):
+                return None
+            prefix = lines[i].encode("utf-16-le")[: 2 * pos["character"]]
+            return {"line": i, "character": len(prefix.decode("utf-16-le", "ignore"))}
+
+        doc = {"textDocument": {"uri": self.uri}}
+        span = {
+            "start": {"line": base, "character": 0},
+            "end": {
+                "line": base + len(lines) - 1,
+                "character": len(lines[-1].encode("utf-16-le")) // 2,
+            },
+        }
+        hints = []
+        for item in self.call("textDocument/inlayHint", {**doc, "range": span}) or []:
+            pos = local(item["position"])
+            label = item["label"]
+            if isinstance(label, list):
+                label = "".join(part["value"] for part in label)
+            match = re.search(r"(?:Tensor|ndarray)\[(\[[^\[\]]*\])", label)
+            if pos and match:
+                hints.append(
+                    dict(position=pos, label=match[1], paddingLeft=True, kind=1)
+                )
+        errors = []
+        for issue in self.call("textDocument/diagnostic", doc)["items"]:
+            message = issue["message"]
+            if not re.search(
+                r"shape|conflicting extents|dimension mismatch|Tensor\[\[|ndarray\[\[",
+                message,
+                re.I,
+            ):
+                continue
+            start, end = (local(issue["range"][key]) for key in ("start", "end"))
+            if start and end:
+                errors.append(
+                    dict(
+                        range=dict(start=start, end=end),
+                        source="Pyrefly",
+                        severity=issue.get("severity", 1),
+                        message=message,
+                    )
+                )
+        return dict(hints=hints[:256], diagnostics=errors[:100])
+
     def analyze(self, q):
         cells = q["cells"]
         row, col = q["line"], q["col"]
         current = cells[-1].split("\n")[row]
         hover = q["action"] == "Hover"
-        if not hover and in_literal(cells[-1], (row + 1, col)):
+        if q["action"] == "Complete" and in_literal(cells[-1], (row + 1, col)):
             return {"items": []}
         self.start((q["root"], q.get("directory", q["root"]), q["python"]))
         source = "\n\n".join(cells)
@@ -257,6 +309,8 @@ class Server:
                     params={"textDocument": doc, "contentChanges": [{"text": source}]},
                 )
             self.source = source
+        if q["action"] == "Shapes":
+            return self.shapes(cells)
         position = {
             "line": row + sum(c.count("\n") + 2 for c in cells[:-1]),
             "character": len(current[:col].encode("utf-16-le")) // 2,

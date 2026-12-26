@@ -181,3 +181,51 @@ def test_pyrefly_inference_across_cells(tmp_path):
     assert "list[float]" in types["hover"]
     assert "Linear" in {entry["label"] for entry in menu["items"]}
     assert "Tensor[[32, 64]]" in changed["hover"]
+
+
+def test_shape_hints_and_errors(tmp_path):
+    def check(width):
+        return tool(
+            "pyrefly_server",
+            dict(
+                action="Shapes",
+                root=str(tmp_path),
+                python=sys.executable,
+                line=0,
+                col=0,
+                cells=[
+                    "import torch\nx = torch.randn(32, 128)\nbad = x @ x",
+                    f"w = torch.randn({width}, 10)\n'🚀'; logits = x @ w",
+                ],
+            ),
+        )
+
+    bad = check(64)
+    assert len(bad["diagnostics"]) == 1
+    assert bad["diagnostics"][0]["range"]["start"] == dict(line=1, character=14)
+    assert "128" in bad["diagnostics"][0]["message"]
+    good = check(128)
+    assert good["diagnostics"] == []
+    assert any(
+        h["label"] == "[32, 10]" and h["position"]["line"] == 1 for h in good["hints"]
+    )
+
+
+def test_linear_error_omits_unknown_dimensions(tmp_path):
+    result = tool(
+        "pyrefly_server",
+        dict(
+            action="Shapes",
+            root=str(tmp_path),
+            python=sys.executable,
+            line=0,
+            col=0,
+            cells=[
+                "import torch\nimport numpy as np",
+                "m=torch.nn.Linear(128,10)\nx=torch.randn(16,64)\ny=m(x)\na=np.zeros((3,4))",
+            ],
+        ),
+    )
+    assert "128" in result["diagnostics"][0]["message"]
+    assert all("tuple" not in h["label"] for h in result["hints"])
+    assert any(h["label"] == "[3, 4]" for h in result["hints"])

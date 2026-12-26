@@ -338,3 +338,75 @@ torch.allclose(left, right)""",
     send(code="def later(x): return projection(x)", mode="visualize")
     data = next(e["data"] for e in until() if e["event"] == "lens")
     assert data["mode"] == "visualize" and data["trace"] == []
+
+
+def test_guard_and_history(kernel, tmp_path):
+    send, until = kernel
+    path = tmp_path / "runs"
+
+    def run(code, **kw):
+        send(code=code, history=str(path), **kw)
+        events = until()
+        assert events[-1]["status"] == "ok", events
+        summary = next(e["record"] for e in events if e["event"] == "history")
+        assert not summary.get("error"), summary
+        record = json.loads((path / summary["file"]).read_text())
+        assert not record["errors"], record["errors"]
+        assert record["source"] == code
+        return summary["file"], record
+
+    first, setup = run("""import torch
+seed = 42
+torch.manual_seed(seed)
+model = torch.nn.Linear(2,2)
+criterion = torch.nn.CrossEntropyLoss()
+X = torch.randn(12,2)
+y = torch.arange(12)%2
+ids=torch.arange(12)
+config = {'lr':.03, 'secret':'hidden'}
+count=0""")
+    assert setup["environment"]["packages"]["torch"]
+    assert setup["after"]["seeds"] == {"seed": 42}
+    assert setup["after"]["config"]["config"] == {"lr": 0.03}
+    assert setup["after"]["torch"]["seed"] == 42
+    send("register", names=["X", "y", "ids"])
+    assert until("lens")[-1]["data"]["audit"]["registered"] == 12
+    guard = ["model", "criterion", "X", "y", "ids"]
+    second, record = run(
+        "count+=1\nloss=criterion(model(X),y)\nloss.backward()",
+        guard=guard,
+        mode="visualize",
+    )
+    assert record["metrics"]["loss"] > 0
+    assert record["preflight"]["identity_checked"]
+    assert record["previous"] == first
+    assert record["before"]["state"]["datasets"] == setup["after"]["datasets"]
+    _, changed = run("y=y.roll(1)")
+    assert changed["after"]["datasets"]["y"] != setup["after"]["datasets"]["y"]
+    send("audit", names=guard[2:])
+    assert "target_permutation" in str(until("lens"))
+    send(code="count+=1", guard=guard)
+    blocked = until("warning")
+    assert "changed label" in str(blocked)
+    assert not any(item["event"] == "busy" for item in blocked)
+    send(code="assert count==1")
+    assert until()[-1]["status"] == "ok"
+    send(code="raise RuntimeError('oops')", history=str(path))
+    records = until()
+    failed = next(e["record"] for e in records if e["event"] == "history")
+    assert failed["status"] == "error"
+    assert (path / failed["file"]).stat().st_mode & 0o777 == 0o600
+
+
+def test_history_failure_does_not_stop_kernel(kernel, tmp_path):
+    send, until = kernel
+    path = tmp_path / "unwritable"
+    path.write_text("existing data")
+    send(code="x = 3", history=str(path))
+    events = until()
+    assert any(e.get("record", {}).get("error") for e in events)
+    assert path.read_text() == "existing data"
+    send(code="assert x==3")
+    events = until()
+    assert events[-1]["status"] == "ok"
+    assert all(e["event"] != "history" for e in events)

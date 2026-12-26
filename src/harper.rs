@@ -91,6 +91,32 @@ impl Tab {
 }
 
 impl Axon {
+    pub fn refresh_diagnostics(&self, editor: &Entity<EditorState>, cx: &mut Context<Self>) {
+        let t = self.tab();
+        let shapes = t
+            .editors
+            .iter()
+            .find(|(_, e)| *e == editor)
+            .and_then(|(key, _)| t.shape_errors.get(key));
+        let writing = self
+            .harper
+            .active
+            .as_ref()
+            .is_some_and(|(e, _, _)| e == editor);
+        editor.update(cx, |e, cx| {
+            let text = e.text().clone();
+            if let Some(set) = e.diagnostics_mut() {
+                set.reset(&text);
+                let mut all = shapes.cloned().unwrap_or_default();
+                if writing {
+                    all.extend(self.harper.results.iter().map(|i| i.diagnostic.clone()));
+                }
+                all.sort_by_key(|d| d.range.start);
+                set.extend(all);
+            }
+            cx.notify();
+        });
+    }
     fn writing_target(&self) -> Option<(Entity<EditorState>, u64, &'static str)> {
         if !self.settings.harper {
             return None;
@@ -118,14 +144,10 @@ impl Axon {
         h.error = None;
         h.pending = false;
         if let Some((old, _, _)) = h.active.take() {
-            old.update(cx, |e, cx| {
-                if let Some(set) = e.diagnostics_mut() {
-                    set.clear()
-                }
-                e.clear_diagnostic_popover(cx);
-                cx.notify();
-            });
+            self.refresh_diagnostics(&old, cx);
+            old.update(cx, |e, cx| e.clear_diagnostic_popover(cx));
         }
+        let h = &mut self.harper;
         h.active = target.clone();
         let Some((editor, rev, language)) = target else {
             return;
@@ -163,15 +185,8 @@ impl Axon {
                 h.pending = false;
                 match result {
                     Ok(findings) => {
-                        editor.update(cx, |e, cx| {
-                            let text = e.text().clone();
-                            if let Some(set) = e.diagnostics_mut() {
-                                set.reset(&text);
-                                set.extend(findings.iter().map(|i| i.diagnostic.clone()));
-                            }
-                            cx.notify();
-                        });
                         h.results = findings;
+                        s.refresh_diagnostics(&editor, cx);
                     }
                     Err(err) => h.error = Some(err.to_string()),
                 }

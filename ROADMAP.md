@@ -38,7 +38,8 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [ ] Coordinate concurrent saves across AXON instances. Add a regression test where two different edits start from the same version. Only one save may succeed and the other edit must remain recoverable.
 - [ ] Exercise simulated power loss. Add recovery diffing and file reload.
 - [ ] Handle multiple headings in a single cell, recursive directory expansion, optimized rich tables, widgets, broad SVG and more math syntax.
-- [ ] Add live Pyrefly diagnostics, signature help, auto-import edits, multi-cursor workflows, richer search and full syntax-coloured minimap tokens.
+- [x] Show Pyrefly shape inlays and shape diagnostics alongside Harper findings in Python files and notebook cells.
+- [ ] Add broader Pyrefly diagnostics, signature help, auto-import edits, multi-cursor workflows, richer search and full syntax-coloured minimap tokens.
 
 ## Classical ML
 
@@ -66,7 +67,11 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [x] Store named experiment summaries locally. Compare per-step gradient distributions and objective histories, aligned training and validation scores, and gaps across captures.
 - [x] Support explicit numeric comparison tolerances. Audit full rows for duplicate inputs, conflicting targets, split overlap and row-count mismatches.
 - [x] Evaluate seven new synthetic tasks, paired automatic and guided fault probes and independent dataset corruptions before tuning any rules.
-- [ ] Track stable sample IDs through shuffles and splits to detect same-length target permutations. Distinguish teacher, alternating optimizers, closure steps and evaluation phases with explicit per-phase scopes.
+- [x] Check registered sample IDs across shuffles, batches and splits for same-length target permutations.
+- [x] Guard selected cells with a one-batch PyTorch forward and backward check and stop queued runs on failure.
+- [x] Save per-cell local execution records with source, Git revision, environment, seed evidence, settings, metrics and dataset fingerprints.
+- [ ] Extend checks to transformed datasets, multiple model inputs and loader-driven training. Measure hashing and copy costs on GPU. Add environment restoration and retention controls.
+- [ ] Distinguish teacher, alternating optimizers, closure steps and evaluation phases with explicit per-phase scopes.
 - [ ] Align runs by explicit global step or epoch, show uncertainty across seeds and compare checkpoint metadata. Handle distributed and accumulated gradients across cells.
 
 - [x] Measure tensors and arrays, slice by axis, inspect gradients, pin measurements and export previews.

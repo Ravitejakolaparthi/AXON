@@ -10,14 +10,17 @@ import weakref
 from contextlib import ExitStack
 
 if __name__ == "_axon":
+    experiments = globals()["_experiments"]
     ml = globals()["_ml"]
     training = globals()["_training"]
 else:
+    import experiments
     import ml
     import training
 
 _active = None
 _observed = {}
+_journal_before = {}
 
 
 def is_tensor(x):
@@ -1450,11 +1453,39 @@ def request(ns, m):
     match m["cmd"]:
         case "ml":
             data = {"ml": ml.inspect(ns, m)}
-        case "audit":
+        case "audit" | "register" | "preflight":
+            field = "preflight" if m["cmd"] == "preflight" else "audit"
             try:
-                data = {"audit": training.audit(ns, m["names"])}
-            except (RuntimeError, ValueError, TypeError) as exc:
-                data = {"audit": {"error": str(exc)}}
+                names = m["names"]
+                for name in names:
+                    if not name.isidentifier() or name not in ns:
+                        raise ValueError(
+                            f"Missing variable {name}. Use existing names only."
+                        )
+                if field == "preflight":
+                    result = experiments.preflight(ns, names)
+                elif m["cmd"] == "register":
+                    result = experiments.register(ns, names)
+                else:
+                    result = experiments.audit(ns, names, training.audit)
+                data = {field: result}
+            except Exception as exc:
+                data = {field: {"error": f"{type(exc).__name__} · {exc}"}}
+        case "snapshot":
+            global _journal_before
+            data = {}
+            if m["before"]:
+                _journal_before = scalar_state(ns)
+            else:
+                data["metrics"] = {
+                    k: v
+                    for k, v in metrics(ns, _journal_before).items()
+                    if not experiments.sensitive(k)
+                }
+                _journal_before = {}
+            if m.get("environment"):
+                data["environment"] = experiments.environment()
+            data["state"] = experiments.snapshot(ns, m["datasets"])
         case "variables":
             data = {"variables": variables(ns)}
         case "inspect":

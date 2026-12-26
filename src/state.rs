@@ -10,6 +10,7 @@ pub struct Settings {
     pub theme: String,
     pub icon_theme: String,
     pub harper: bool,
+    pub run_history: bool,
     pub font_family: String,
     pub cell_radius: f32,
     pub syntax: HashMap<String, String>,
@@ -41,6 +42,7 @@ impl Default for Settings {
             theme: theme::DEFAULT_THEME.into(),
             icon_theme: symbols::THEMES[0].into(),
             harper: true,
+            run_history: true,
             font_family: theme::FONT.into(),
             cell_radius: 8.,
             syntax: HashMap::new(),
@@ -214,6 +216,7 @@ pub struct Tab {
     pub current: usize,
     pub anchor: Option<usize>,
     pub editing: bool,
+    pub shape_errors: HashMap<String, Vec<lsp_types::Diagnostic>>,
     pub editors: HashMap<String, Entity<EditorState>>,
     pub last_caret: std::rc::Rc<std::cell::Cell<Option<(EntityId, usize)>>>,
     pub list: ListState,
@@ -260,6 +263,7 @@ impl Tab {
             current: 0,
             anchor: None,
             editing: false,
+            shape_errors: Default::default(),
             editors: HashMap::new(),
             last_caret: Default::default(),
             touched: Default::default(),
@@ -501,6 +505,7 @@ impl Tab {
                 self.lens = Lens {
                     study: training::Study {
                         intent: old.intent,
+                        guards: old.guards,
                         baseline: old.baseline,
                         ..Default::default()
                     },
@@ -514,7 +519,23 @@ impl Tab {
                 self.running.clear();
                 self.state = "Idle".into()
             }
+            "history" => {
+                let study = &mut self.lens.study;
+                let record = msg["record"].take();
+                if record["status"] == "ok"
+                    && record["mode"] != "normal"
+                    && let Some(c) = study
+                        .active
+                        .captures
+                        .last_mut()
+                        .filter(|c| c.cell == key && c.record.is_none())
+                {
+                    c.record = record["file"].as_str().map(str::to_owned);
+                }
+                study.history = record;
+            }
             "lens" => {
+                let automatic = msg["automatic"] == true;
                 let data = &mut msg["data"];
                 let lens = &mut self.lens;
                 // A trace can carry comparison results too. The command owns
@@ -523,7 +544,20 @@ impl Tab {
                 if let V::Array(a) = data["variables"].take() {
                     lens.vars = a
                 }
+                if data["preflight"].is_object() {
+                    let report = data["preflight"].take();
+                    if !automatic || report["ok"] != true {
+                        lens.page = 4;
+                        lens.study.section = 3;
+                    }
+                    lens.study.checks.insert(key.clone(), report);
+                    lens.revision += 1;
+                }
                 if data["audit"].is_object() {
+                    if let Some(n) = data["audit"]["registered"].as_u64() {
+                        lens.study.registered = n;
+                        lens.study.checks.clear();
+                    }
                     lens.study.audit = data["audit"].take();
                     lens.page = 4;
                     lens.study.section = 3;

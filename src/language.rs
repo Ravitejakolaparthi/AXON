@@ -100,9 +100,19 @@ type Items = Vec<lsp_types::CompletionItem>;
 #[derive(serde::Deserialize)]
 #[serde(untagged)]
 enum Answer {
-    Suggestions { items: Items },
-    Type { hover: String },
-    Error { info: String },
+    Suggestions {
+        items: Items,
+    },
+    Type {
+        hover: String,
+    },
+    Shapes {
+        hints: Vec<lsp_types::InlayHint>,
+        diagnostics: Vec<lsp_types::Diagnostic>,
+    },
+    Error {
+        info: String,
+    },
 }
 type Request = (Snapshot, async_channel::Sender<anyhow::Result<Answer>>);
 
@@ -306,6 +316,83 @@ impl CompletionProvider for PythonProvider {
             })?;
             Ok(CompletionResponse::Array(vec![]))
         })
+    }
+}
+
+impl component::input::InlayHintProvider for PythonProvider {
+    fn inlay_hints(
+        &self,
+        text: &Rope,
+        _: std::ops::Range<usize>,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<anyhow::Result<Vec<lsp_types::InlayHint>>> {
+        let owner = self.owner.clone();
+        let (tab, key, text) = (self.tab, self.key.clone(), text.clone());
+        cx.spawn(async move |cx| {
+            let request = owner.read_with(cx, |s, _| {
+                let t = s.tab();
+                if t.id != tab || text.len() > 512 * 1024 {
+                    return None;
+                }
+                let i = t
+                    .book
+                    .cells
+                    .iter()
+                    .position(|c| c.key == key && c.kind() == "code")?;
+                if t.book.cells[i].source() != text {
+                    return None;
+                }
+                Some((
+                    t.rev,
+                    t.python.clone(),
+                    s.pyrefly
+                        .request(Snapshot::capture(s, i, Default::default(), "Shapes")),
+                ))
+            })?;
+            let Some((rev, python, request)) = request else {
+                return Ok(vec![]);
+            };
+            let answer = request.recv().await?;
+            owner.update(cx, |s, cx| {
+                let t = s.tab();
+                if t.id != tab || t.rev != rev || t.python != python {
+                    return vec![];
+                }
+                let Some(editor) = t.editors.get(&key).cloned() else {
+                    return vec![];
+                };
+                let (hints, diagnostics) = match answer {
+                    Ok(Answer::Shapes { hints, diagnostics }) => (hints, diagnostics),
+                    _ => (vec![], vec![]),
+                };
+                s.current().shape_errors.insert(key, diagnostics);
+                s.refresh_diagnostics(&editor, cx);
+                hints
+            })
+        })
+    }
+}
+
+impl Axon {
+    // A preceding cell or the interpreter can change without an edit here.
+    pub fn refresh_shapes(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        use component::input::{EditorMode, InputModeKind};
+        let t = self.tab();
+        let target = t
+            .book
+            .cells
+            .get(t.current)
+            .filter(|c| c.kind() == "code")
+            .and_then(|c| t.editors.get(&c.key).cloned())
+            .map(|e| (e, t.rev, t.python.clone()));
+        if self.shape_target == target {
+            return;
+        }
+        self.shape_target = target.clone();
+        if let Some((editor, _, _)) = target {
+            editor.update(cx, |e, cx| EditorMode::refresh_language_features(e, w, cx));
+        }
     }
 }
 

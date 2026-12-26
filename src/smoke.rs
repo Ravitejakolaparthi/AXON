@@ -30,7 +30,7 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
             })
             .unwrap();
         }
-        for stage in 0..13 {
+        for stage in 0..14 {
             let mut passed = false;
             for _ in 0..160 {
                 cx.background_executor()
@@ -61,7 +61,8 @@ pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
                             6 => !t.dirty && !t.saving && path.is_file(),
                             7 | 8 => t.inflight.is_none() && t.state=="Idle",
                             9..=11 => true,
-                            _ => t.lens.study.audit["splits"].is_array(),
+                            12 => t.lens.study.audit["splits"].is_array(),
+                            _ => t.editors.get(&t.book.cells[t.current].key).is_some_and(|e|e.read(cx).diagnostics().is_some_and(|d|!d.is_empty())),
                         }
                     })
                     .unwrap();
@@ -186,6 +187,8 @@ with torch.no_grad():
 solver = torch.optim.SGD(basis.parameters(), lr=.025)
 features = torch.randn(16,3)
 truth = torch.arange(16) % 2
+ids = torch.arange(16)
+criterion = torch.nn.CrossEntropyLoss()
 
 stem = torch.nn.Linear(3, 12)
 left = torch.nn.Linear(12, 12)
@@ -203,10 +206,17 @@ head = torch.nn.Linear(12, 2)"#));
     solver.step()"#));
                             t.refresh();
                             t.jump(t.book.cells.len()-1);
+                            s.training_submit("Register dataset","features truth ids",cx).unwrap();
+                            s.training_submit("Guard training cell","basis criterion features truth ids",cx).unwrap();
                             s.training_submit("Objective direction","max utility",cx).unwrap();
                             s.action("Visualize",w,cx)
                         }
                         8 => {
+                            let study=&t.lens.study;
+                            assert_eq!(study.registered,16);
+                            assert_eq!(study.checks[&t.book.cells[t.current].key]["ok"],true);
+                            let file=study.active.captures.last().unwrap().record.as_ref().unwrap();
+                            assert!(home().join("run-history").join(file).is_file());
                             assert_eq!(t.lens.study.active.steps().len(),4);
                             assert_eq!(t.lens.study.active.targets()["utility"].len(),4);
                             assert_eq!(t.lens.findings[0]["kind"],"objective_direction");
@@ -231,8 +241,15 @@ head = torch.nn.Linear(12, 2)"#));
                             assert_eq!(run.steps().len(),4);
                             s.training_submit("Audit dataset","features truth features truth",cx).unwrap()
                         }
-                        _ => {
+                        12 => {
                             assert_eq!(t.lens.study.audit["splits"][1]["overlap"],16);
+                            t.book.cells.push(Cell::new("code","import torch\na = torch.randn(8, 3)\nb = a @ torch.randn(7, 2)"));
+                            t.refresh();
+                            t.jump(t.book.cells.len()-1);
+                            s.action("Edit",w,cx)
+                        }
+                        _ => {
+                            assert_eq!(t.shape_errors[&t.book.cells[t.current].key][0].range.start.line,2);
                             t.tx = None;
                         }
                     }

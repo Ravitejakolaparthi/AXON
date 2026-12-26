@@ -81,6 +81,7 @@ struct Axon {
     envs: environments::Manager,
     rss: String,
     pyrefly: language::Pyrefly,
+    shape_target: Option<(Entity<EditorState>, u64, String)>,
     harper: harper::Harper,
     issues: Vec<V>,
 }
@@ -144,6 +145,7 @@ impl Axon {
             envs: Default::default(),
             rss: String::new(),
             pyrefly: Default::default(),
+            shape_target: None,
             harper: Default::default(),
             issues: vec![],
         };
@@ -348,6 +350,7 @@ impl Axon {
     fn dirty(&mut self, index: usize, cx: &mut Context<Self>) {
         let t = &mut self.tabs[index];
         t.rev += 1;
+        t.shape_errors.clear();
         t.dirty = true;
         let (id, rev) = (t.id, t.rev);
         let delay = self.settings.autosave_ms;
@@ -499,6 +502,21 @@ impl Axon {
                                 s.message = e.into()
                             }
                             if msg["event"] == "lens"
+                                && msg["automatic"] == true
+                                && msg["data"]["preflight"]["ok"] != true
+                                && let Some(cell) = s.tabs[i]
+                                    .book
+                                    .cells
+                                    .iter()
+                                    .position(|c| msg["key"] == c.key)
+                            {
+                                s.tabs[i].jump(cell);
+                                if i == s.active {
+                                    s.right = true;
+                                    s.zen = false;
+                                }
+                            }
+                            if msg["event"] == "lens"
                                 && (msg["data"]["trace"].is_array()
                                     || msg["data"]["object"].is_object()
                                     || msg["data"]["ml"].is_object())
@@ -546,6 +564,15 @@ impl Axon {
         let t = self.tab();
         m["v"] = json!(1);
         m["python"] = json!(t.python);
+        if m["cmd"] == "run" {
+            if self.settings.run_history {
+                m["history"] = json!(home().join("run-history"));
+                m["notebook"] = json!(t.path);
+            }
+            if let Some(names) = m["key"].as_str().and_then(|k| t.lens.study.guards.get(k)) {
+                m["guard"] = json!(names);
+            }
+        }
         m["plot_style"] = match self.settings.plot_style.as_str() {
             "Library defaults" => json!(false),
             "Match editor" => {

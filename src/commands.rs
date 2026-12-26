@@ -65,6 +65,11 @@ pub const COMMANDS: &[&str] = &[
     "Optimizer scope",
     "Training curves",
     "Audit dataset",
+    "Register dataset",
+    "Guard training cell",
+    "Remove pre-flight",
+    "Run history",
+    "Toggle run history",
     "Start new run",
     "Save experiment",
     "Load baseline",
@@ -160,7 +165,9 @@ impl Axon {
                     "ML inspector" => "Select a NumPy array or scikit-learn estimator",
                     "Evaluate classification" | "Evaluate regression" => "y_test y_pred [X_test]",
                     "Evaluate probabilities" => "y_test positive_probabilities [X_test]",
-                    "Audit dataset" => "features labels [valid_features valid_labels]",
+                    "Audit dataset" => "X y [ids]   or   X y ids X_val y_val val_ids",
+                    "Register dataset" => "Original features labels ids",
+                    "Guard training cell" => "model loss_fn X y [ids]",
                     "Save experiment" => "Name the current experiment",
                     name if training::FIELDS.iter().any(|f| f.0 == name) => {
                         training::FIELDS.iter().find(|f| f.0 == name).unwrap().2
@@ -326,6 +333,9 @@ impl Axon {
                     self.resolve_comparison(comparison, &value, w, cx)
                 }
             }
+            "Run history" if d.options.contains(&value) => {
+                self.open(home().join("run-history").join(value), cx)
+            }
             "Open path" | "Recent" if !value.is_empty() => self.open(self.dir.join(value), cx),
             "Save As" | "Export Python" | "Export stripped copy" if !value.is_empty() => {
                 let mut p = self.dir.join(value);
@@ -361,6 +371,8 @@ impl Axon {
             | "Optimizer scope"
             | "Training curves"
             | "Audit dataset"
+            | "Register dataset"
+            | "Guard training cell"
             | "Save experiment"
             | "Load baseline" => {
                 if let Err(err) = self.training_submit(kind, value.trim(), cx) {
@@ -756,6 +768,7 @@ impl Axon {
                     key: key.clone(),
                 });
                 state.lsp_mut().completion_provider = Some(provider.clone());
+                state.lsp_mut().inlay_hint_provider = Some(provider.clone());
                 state.lsp_mut().hover_provider = Some(provider);
             }
             state
@@ -1003,6 +1016,10 @@ impl Axon {
                     | "Evaluate classification"
                     | "Evaluate probabilities"
                     | "Evaluate regression"
+                    | "Guard training cell"
+                    | "Remove pre-flight"
+                    | "Audit dataset"
+                    | "Register dataset"
                     | "Track metrics"
                     | "Inspect run"
                     | "Visualize"
@@ -1319,7 +1336,21 @@ impl Axon {
             "Find" | "Replace" | "Evaluate expression" | "Search variables" | "Search graph" => {
                 self.prompt(cmd, vec![], "", w, cx)
             }
+            "Toggle run history" => {
+                self.settings.run_history = !self.settings.run_history;
+                self.save_settings();
+                self.message = if self.settings.run_history {
+                    "Saving executed source locally"
+                } else {
+                    "Local run history paused"
+                }
+                .into();
+            }
             "Training intent"
+            | "Guard training cell"
+            | "Remove pre-flight"
+            | "Register dataset"
+            | "Run history"
             | "Objective direction"
             | "Prediction shape"
             | "Optimizer scope"

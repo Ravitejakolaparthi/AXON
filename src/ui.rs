@@ -981,6 +981,7 @@ impl Render for Axon {
             None
         };
         self.update_harper(cx);
+        self.refresh_shapes(w, cx);
         // File tabs have no notebook command mode. Return keyboard input to the
         // editor after opening a file or dismissing a modal, respecting other panes.
         if let Some(editor) = &text_editor
@@ -1245,6 +1246,15 @@ impl Render for Axon {
                 )
                 .when(carbon, |r| r.bg(rgb(p.raised)).rounded(px(6.))),
             )
+            .when(available > 700., |r| {
+                r.child(button(
+                    "Guard training cell",
+                    "scan",
+                    "Pre-flight",
+                    p.cyan,
+                    cx,
+                ))
+            })
             .when(available > 550., |r| {
                 r.child(button(
                     "Plots",

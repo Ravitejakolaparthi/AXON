@@ -19,6 +19,8 @@ To use an existing PyTorch environment, run `env AXON_TORCH=skip ./scripts/setup
 
 The other entry points are `cargo run --release`, `./scripts/dev.sh`, `./scripts/build.sh`, and `target/release/axon /path/to/workspace`. Use one path at a time. With no argument AXON restores saved paths from the previous session. Opening a notebook does not run its cells. Treat **Run**, **Visualize**, **Inspect run**, **Track metrics**, **Run dependents** and **Evaluate expression** as local code execution. Run only notebooks and interpreters you trust.
 
+**Run history is on by default.** Executing notebook cells saves their exact source locally, including any embedded secrets. Use **Toggle run history** in the command palette before executing sensitive code. [Read about what AXON collects](#local-run-history).
+
 ### Arch Linux prerequisites
 
 Use a current Rust toolchain with Cargo, rustfmt and Clippy, plus uv. The native build needs a C/C++ toolchain, pkg-config, Clang, fontconfig, libxcb, libxkbcommon with X11 support, Wayland and OpenSSL. Install a Vulkan loader and GPU driver. The expected Arch package names include `base-devel rust clang pkgconf uv fontconfig libxcb libxkbcommon-x11 wayland openssl vulkan-icd-loader`. Radeon users normally use `vulkan-radeon`. AXON embeds JetBrains Mono 2.304 with its SIL Open Font License. System fonts supply the interface and missing glyphs. Check [Zed GPUI](https://gpui.rs/) and the [GPUI Kit repository](https://github.com/longbridge/gpui-kit) if your distribution differs.
@@ -74,6 +76,50 @@ The **Carbon** theme has a **Code / Lens** switch in the title bar. Switching to
 - With Lens open and an idle kernel, click a simple comparison call's function name, or select the call and press **Ctrl+I**. Lens recognizes common comparison functions and some Python helpers reading a gradient. It uses live names without executing the selected call. Complex arguments, custom tolerances and function semantics are not inferred. Use **Compare** to specify operands directly.
 - Full checks copy data to the CPU and can slow down training. For long runs, prefer **Track** or trace a short step. Snapshot settings limit the recorded prefix. They do not limit temporary allocations. Existing settings are preserved.
 
+### Check a training cell before it runs
+
+In a fresh notebook, run this setup cell once.
+
+```python
+import torch
+
+seed = 42
+torch.manual_seed(seed)
+X = torch.randn(64, 8)
+y = (X[:, 0] > 0).long()
+ids = torch.arange(len(X))
+model = torch.nn.Linear(8, 2)
+criterion = torch.nn.CrossEntropyLoss()
+optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
+```
+
+1. Open **Neural Lens → Diagnostics → Data → Register** and enter `X y ids`. Register trusted data before shuffling. Each integer ID must be unique. AXON keeps one reference in kernel memory using feature and label digests. A successful new registration replaces it.
+2. In a second cell, run `order = torch.randperm(len(X))` and `xb, yb, ib = X[order], y[order], ids[order]`. Use **Audit dataset** with `xb yb ib`. For two splits use `X_train y_train ids_train X_val y_val ids_val`. A joint shuffle should pass. Try `yb = yb.roll(1)` and repeat the audit to see mismatched labels. Rerun the second cell to restore alignment.
+3. Put the code below in a third cell. Select it and choose **Pre-flight** in the toolbar or **Guard training cell** in the command palette. Enter `model criterion xb yb ib`. AXON checks the batch immediately. Click **Run** to train. The check repeats before each execution of this cell, including **Run all** and **Visualize**. A failure stops the queue and preserves the previous cell output.
+
+```python
+optimizer.zero_grad()
+logits = model(xb)
+loss = criterion(logits, yb)
+loss.backward()
+optimizer.step()
+```
+
+The guard accepts existing names only. Omit the fifth name to skip the ID check. With IDs, AXON checks all supplied rows against the registered reference. Unknown or repeated IDs, changed feature or label bytes, and dtype changes merit review. Apply the check before augmentation. A reference made after corruption cannot reveal the original pairing.
+
+The dry run copies the PyTorch module and loss, clones the first 32 rows or fewer, and runs one forward and backward pass. It checks finite inputs, outputs, scalar loss and gradients. It reports unused trainable parameters and stops if no gradient reaches the model. It restores Python, NumPy and PyTorch default random generators and never calls the optimizer. Allow memory for the copies. Use trusted code only. Custom forwards, hooks and losses can have external side effects. The check covers the specified call `criterion(model(xb), yb)`. A cell that loads other data or changes the model later can still fail.
+
+Choose **Remove pre-flight** to disarm the selected cell. Guards live in the open tab. Restarting the kernel clears registered IDs, so run setup and register the original data again before using an ID guard. Closing the tab clears its guards.
+
+### Local run history
+
+**Diagnostics → Runs → Browse records** opens local JSON files, newest first. AXON saves one record per completed notebook cell, including Python errors, in `$AXON_HOME/run-history` (default `~/.config/axon/run-history`). Filenames use UTC, execution mode and outcome. The `previous` field links executions in kernel order. Use **Pause** or set `run_history = false` in settings to stop future writes. Existing files remain until you remove them.
+
+- Records contain executed source, cell and notebook identity, Git HEAD when available, elapsed time, status, intent, guard results, interpreter, installed package versions and PyTorch build information. Failed writes and incomplete snapshots produce a warning.
+- Before and after execution AXON reads common public seed and configuration names such as `seed`, `lr`, `config` and `hparams`, optimizer settings, default random state fingerprints and the PyTorch seed. Scalar metrics reflect changed names at cell end. Use named variables for settings and results you need to keep.
+- AXON fingerprints dense numeric arrays with common names such as `X`, `y`, `X_train` and `labels`, along with registered, audited and guarded inputs. Hashing reads the full data and can involve device transfers. The records contain digests, shapes and dtypes. Keep dataset versions separately.
+- Records are private local files. They can contain secrets in source or configuration. They omit notebook outputs and model weights. External files, uncommitted helper modules, custom random generators and intermediate loop values may be missing. A kernel crash can prevent the last write. Use the records to reconstruct an experiment and verify inputs. They cannot guarantee identical replay.
+
 ### Training intent and experiments
 
 Run model and optimizer setup normally. Choose **Visualize** on a short training cell. **Overview** lists evidence from loss operations, backward targets and optimizer steps. It can flag disagreement between a classification loss and a softmax on the same scores. An unrelated softmax on a separate branch does not establish a mismatch.
@@ -88,8 +134,8 @@ Open **Neural Lens → Diagnostics → Intent**. Choose **Minimize** or **Maximi
 | Training curves | `min train_error validation_error` | Pair scalars recorded by the same **Track** or **Visualize** call. Use `max` for scores where higher is better. Positive gaps mean weaker validation. Two consecutive opposing changes trigger a review. |
 
 - **Gradients** lets you step through optimizer calls. Expand a parameter to see pre-step L2 history, median and 95th percentile absolute gradient and zero percentage. Sparse COO values cover stored entries. A shift compares with the preceding 3–20 available norms. The highlighted range is a heuristic.
-- **Runs** overlays measurements by reading number. Use consistent metric, optimizer and parameter names across cells. **New run** makes the current run a temporary baseline and starts fresh measurements without resetting model weights. **Save** stores a new named JSON file under `$AXON_HOME/lens-runs` (default `~/.config/axon/lens-runs`). **Baseline** opens one for comparison. Files contain names, cell keys, expectations, scalar readings and gradient summaries. Save before restarting the kernel to keep the active run. Model checkpoints and source code are excluded.
-- **Data → Audit dataset** accepts `X`, `X y` or `X y X_valid y_valid` as space-separated variable names. Use dense real PyTorch tensors or numeric NumPy arrays with samples first. Lens scans finite rows, compares exact row identities, checks repeated inputs with conflicting targets and reports shape, count, non-finite and class coverage issues. Single integer labels are treated as classes. Overlap deserves review even when it is intentional. A permutation of unique targets can pass every check. Re-run after changing data.
+- **Runs** overlays measurements by reading number. Use consistent metric, optimizer and parameter names across cells. **New run** makes the current run a temporary baseline and starts fresh measurements without resetting model weights. **Save** stores a new named JSON file under `$AXON_HOME/lens-runs` (default `~/.config/axon/lens-runs`). **Baseline** opens one for comparison. Files contain names, cell keys, expectations, scalar readings and gradient summaries. Save before restarting the kernel to keep the active run. Named summaries link to the separate local execution records when available. They omit source and model weights.
+- **Data → Audit dataset** accepts `X`, `X y` or `X y X_valid y_valid` as space-separated variable names. Use dense real PyTorch tensors or numeric NumPy arrays with samples first. Lens scans finite rows, compares exact row identities, checks repeated inputs with conflicting targets and reports shape, count, non-finite and class coverage issues. Single integer labels are treated as classes. Overlap deserves review even when it is intentional. Without stable IDs a permutation of unique targets can pass these checks. [Register a reference](#check-a-training-cell-before-it-runs) to detect it. Re-run after changing data.
 
 Run `.venv/bin/python python/evaluate_training.py` for the training and data probes, or `.venv/bin/python python/evaluate_lens.py` for the earlier numerical diagnostics. See [the measurements and limitations](PROGRESS.md#neural-lens-evaluation).
 
@@ -173,6 +219,8 @@ Drag a cell's empty header area to reorder. The command palette also exposes spl
 
 AXON uses a local Pyrefly language server in Python files and code cells. Type two letters, enter a dot after a name, or press **Ctrl+Space** to open suggestions at the caret. Use **↑** and **↓** to select, **Enter** or **Tab** to accept, and **Esc** to dismiss. The menu displays symbols and their kinds. It sends no code to an AI service.
 
+AXON shows inferred dimensions beside supported PyTorch and NumPy assignments and underlines shape mismatches before execution. For example, `torch.randn(32, 128) @ torch.randn(64, 10)` has conflicting inner dimensions. Hover the underline to inspect the diagnostic. Inline labels leave the saved source unchanged. Shape checks cover up to 512 KiB in the target cell or Python file, 256 hints and 100 diagnostics. Select a dependent cell to refresh its results after upstream edits.
+
 Hover a name or press **Ctrl+K** then **Ctrl+I** to see its inferred type. For example, put `import torch` and `features = torch.randn(32, 128)` in one cell and `logits = features @ torch.randn(128, 10)` in the next. Hovering `logits` shows `torch.Tensor[[32, 10]]` without executing either cell. [Pyrefly shape stubs](https://pyrefly.org/en/docs/tensor-shapes-setup/) cover supported PyTorch and NumPy operations. Unknown dimensions and unsupported operations may produce incomplete types. Inspect a running kernel for actual values.
 
 Pyrefly reads code in notebook order through the target cell. It can see unsaved source, local modules and packages in the selected environment. Out-of-order kernel state, magics and dynamic imports can differ from this static view. AXON installs its own analysis tools separately from project environments. Rerun `./scripts/setup.sh` when upgrading an older checkout.
@@ -232,6 +280,7 @@ scrollback = 10000
 line_height = 1.5
 wrap = false
 autosave_ms = 1800
+run_history = true
 trace_mb = 512
 trace_ops = 2048
 minimap = 64.0
