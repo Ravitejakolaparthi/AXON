@@ -5,6 +5,9 @@ use std::{collections::HashSet, fs, io::Write, path::Path, sync::Arc};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
+#[cfg(windows)]
+mod windows;
+
 pub fn lines(v: &V) -> String {
     match v {
         V::String(s) => s.clone(),
@@ -272,10 +275,16 @@ fn write_file(path: &Path, bytes: &[u8], expected: Option<&[u8]>, exclusive: boo
     let mut file = NamedTempFile::new_in(parent)?;
     file.write_all(bytes)?;
     // A lock on the destination inode would be lost when it is replaced.
-    // Independent opens of the directory coordinate both threads and processes
-    // on Linux, including paths through different aliases of that directory.
-    let directory = fs::File::open(parent)?;
-    directory.lock()?;
+    // Lock the directory itself, including aliases: an open directory on Unix
+    // and a named mutex keyed to the directory's file ID on Windows.
+    #[cfg(unix)]
+    let directory = {
+        let directory = fs::File::open(parent)?;
+        directory.lock()?;
+        directory
+    };
+    #[cfg(windows)]
+    let _directory = windows::lock_directory(parent)?;
     if let Ok(meta) = fs::symlink_metadata(path) {
         ensure!(
             meta.is_file(),
@@ -295,14 +304,23 @@ fn write_file(path: &Path, bytes: &[u8], expected: Option<&[u8]>, exclusive: boo
             return Ok(());
         }
     }
-    if exclusive {
-        file.persist_noclobber(path)?;
-    } else {
-        file.persist(path)?;
+    #[cfg(unix)]
+    {
+        if exclusive {
+            file.persist_noclobber(path)?;
+        } else {
+            file.persist(path)?;
+        }
+        #[cfg(test)]
+        tests::interrupt_at(path, "replaced");
+        directory.sync_all()?;
     }
-    #[cfg(test)]
-    tests::interrupt_at(path, "replaced");
-    directory.sync_all()?;
+    #[cfg(windows)]
+    {
+        windows::persist(file, path, exclusive)?;
+        #[cfg(test)]
+        tests::interrupt_at(path, "replaced");
+    }
     Ok(())
 }
 
@@ -367,7 +385,16 @@ mod tests {
         }
         fs::write(&path, &old)?;
         let mut a = writer(dir, "left").spawn()?;
-        let mut b = writer(dir, "right").spawn()?;
+        #[cfg(windows)]
+        let b_dir = {
+            // A differently cased path reaches the same directory but must
+            // share its save mutex.
+            let text = dir.to_string_lossy();
+            std::path::PathBuf::from(text.to_uppercase())
+        };
+        #[cfg(not(windows))]
+        let b_dir = dir.to_path_buf();
+        let mut b = writer(&b_dir, "right").spawn()?;
         let (saved, conflict) = match (a.wait()?.code(), b.wait()?.code()) {
             (Some(0), Some(78)) => ("left", "right"),
             (Some(78), Some(0)) => ("right", "left"),
@@ -376,6 +403,102 @@ mod tests {
         assert_eq!(source(&path)?, saved);
         assert_eq!(source(&dir.join(conflict))?, conflict);
         assert!(!dir.join(saved).exists());
+        Ok(())
+    }
+    #[cfg(windows)]
+    #[test]
+    fn lock_worker() -> Result<()> {
+        let Some(dir) = std::env::var_os("AXON_TEST_LOCK_DIR") else {
+            return Ok(());
+        };
+        let dir = std::path::PathBuf::from(dir);
+        fs::write(dir.join("ready"), b"")?;
+        let _guard = windows::lock_directory(&dir)?;
+        fs::write(dir.join("acquired"), b"")?;
+        Ok(())
+    }
+    #[cfg(windows)]
+    #[test]
+    fn directory_lock_blocks_other_process_through_alias() -> Result<()> {
+        use std::time::{Duration, Instant};
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let alias = std::path::PathBuf::from(dir.to_string_lossy().to_uppercase());
+        let guard = windows::lock_directory(dir)?;
+        let mut child = Command::new(std::env::current_exe()?)
+            .args(["--exact", "tests::lock_worker"])
+            .env("AXON_TEST_LOCK_DIR", &alias)
+            .stdout(Stdio::null())
+            .spawn()?;
+        let wait_until = |deadline: Instant, child: &mut std::process::Child| -> Result<()> {
+            while Instant::now() < deadline {
+                if let Some(status) = child.try_wait()? {
+                    anyhow::bail!("lock worker exited while the directory lock was held: {status}");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(())
+        };
+        let ready = dir.join("ready");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready.exists() {
+            if let Some(status) = child.try_wait()? {
+                anyhow::bail!("lock worker exited before attempting the lock: {status}");
+            }
+            if Instant::now() >= deadline {
+                child.kill()?;
+                anyhow::bail!("timed out waiting for the lock worker to start");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if let Err(error) = wait_until(Instant::now() + Duration::from_millis(500), &mut child) {
+            child.kill()?;
+            return Err(error);
+        }
+        if dir.join("acquired").exists() {
+            child.kill()?;
+            anyhow::bail!("lock worker acquired the directory lock while it was held");
+        }
+        drop(guard);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = child.try_wait()? {
+                anyhow::ensure!(status.success(), "lock worker failed: {status}");
+                break;
+            }
+            if Instant::now() >= deadline {
+                child.kill()?;
+                anyhow::bail!("timed out waiting for the directory lock to be released");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        anyhow::ensure!(
+            dir.join("acquired").exists(),
+            "lock worker did not acquire the lock"
+        );
+        windows::lock_directory(&alias)?;
+        Ok(())
+    }
+    #[cfg(windows)]
+    #[test]
+    fn atomic_supports_extended_paths() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut dir = tmp.path().to_path_buf();
+        for i in 0..5 {
+            dir.push(format!(
+                "segment_{i:02}_abcdefghijklmnopqrstuvwxyz0123456789"
+            ));
+        }
+        assert!(dir.as_os_str().len() > 260);
+        fs::create_dir_all(&dir)?;
+        let path = dir.join("work.ipynb");
+        atomic(&path, b"first", None)?;
+        assert_eq!(fs::read(&path)?, b"first");
+        atomic(&path, b"second", Some(b"first"))?;
+        assert_eq!(fs::read(&path)?, b"second");
+        assert!(create_new(&path, b"third").is_err());
+        assert_eq!(fs::read(&path)?, b"second");
+        assert_eq!(fs::read_dir(&dir)?.count(), 1, "temporary file left behind");
         Ok(())
     }
     #[test]
