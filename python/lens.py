@@ -65,6 +65,26 @@ def describe(x):
     return info
 
 
+def preflight_roles(x):
+    """Classify names using metadata only. Never invoke a model or callable."""
+    torch = sys.modules.get("torch")
+    if torch is not None and type(x) is torch.Tensor and x.ndim and len(x):
+        roles = ["batch"]
+        if x.ndim == 1 and str(x.dtype).startswith(("torch.int", "torch.uint")):
+            roles.append("ids")
+        return roles
+    if is_array(x) and x.ndim == 1 and x.size and x.dtype.kind in "iu":
+        return ["ids"]
+    if not callable(x) or issubclass(type(x), type):
+        return []
+    if torch is not None and issubclass(type(x), torch.nn.Module):
+        if issubclass(type(x), torch.nn.modules.loss._Loss):
+            return ["loss"]
+        # A custom loss can itself be a module.
+        return ["model", "loss"]
+    return ["loss"]
+
+
 def variables(ns):
     rows = []
     for name, x in tuple(ns.items()):
@@ -76,7 +96,12 @@ def variables(ns):
         ):
             continue
         try:
-            rows.append(dict(name=name, **describe(x)))
+            row = dict(name=name, **describe(x))
+            if name.isidentifier() and (roles := preflight_roles(x)):
+                row["preflight_roles"] = roles
+                if is_tensor(x):
+                    row["dtype"] = str(x.dtype)
+            rows.append(row)
         except Exception:
             continue
         if len(rows) >= 1000:

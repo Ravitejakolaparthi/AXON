@@ -23,6 +23,7 @@ mod state;
 mod symbols;
 mod terminal;
 mod theme;
+mod titlebar;
 mod training;
 mod ui;
 use axon_notebook::{Book, Cell, atomic, lines};
@@ -42,6 +43,7 @@ use std::{
 };
 
 struct Prompt {
+    preflight: Option<ui::preflight::Picker>,
     search: Option<project::search::Search>,
     comparison: Option<recovery::Comparison>,
     kind: String,
@@ -682,6 +684,7 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
                     title: Some("AXON".into()),
+                    appears_transparent: cfg!(windows),
                     ..Default::default()
                 }),
                 ..Default::default()

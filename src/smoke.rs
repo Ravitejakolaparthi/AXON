@@ -1,6 +1,7 @@
 //! Explicit development test on a fresh in-memory tab. Never run a supplied notebook.
 use super::*;
 pub fn start(view: Entity<Axon>, w: &mut Window, cx: &mut App) {
+    w.set_window_title(&format!("AXON Smoke {}", std::process::id()));
     w.spawn(cx, async move |cx| {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("classifier.ipynb");
@@ -206,10 +207,11 @@ head = torch.nn.Linear(12, 2)"#));
     solver.step()"#));
                             t.refresh();
                             t.jump(t.book.cells.len()-1);
+                            t.lens.wide = false;
                             s.training_submit("Register dataset","features truth ids",cx).unwrap();
-                            s.training_submit("Guard training cell","basis criterion features truth ids",cx).unwrap();
-                            s.training_submit("Objective direction","max utility",cx).unwrap();
-                            s.action("Visualize",w,cx)
+                            s.action("Guard training cell",w,cx);
+                            s.submit(None,w,cx);
+                            assert!(s.dialog.is_some(), "Keep incomplete setup open");
                         }
                         8 => {
                             let study=&t.lens.study;
@@ -257,6 +259,31 @@ head = torch.nn.Linear(12, 2)"#));
                 })
             })
             .unwrap();
+            if stage == 7 {
+                pick_preflight_variables(&view,cx).await;
+                cx.background_executor().timer(Duration::from_millis(900)).await;
+                cx.update(|w,cx| {
+                    w.dispatch_keystroke(Keystroke::parse("enter").unwrap(),cx);
+                    assert!(view.read(cx).dialog.is_none());
+                }).unwrap();
+                for _ in 0..100 {
+                    cx.background_executor().timer(Duration::from_millis(100)).await;
+                    if cx.update(|_,cx| {
+                        let t = view.read(cx).tab();
+                        t.lens.study.checks.get(&t.book.cells[t.current].key)
+                            .is_some_and(|r| r["ok"] == true)
+                    }).unwrap() { break }
+                }
+                cx.background_executor().timer(Duration::from_millis(900)).await;
+                cx.update(|w,cx| view.update(cx, |s,cx| {
+                    let t = s.tab();
+                    let report = &t.lens.study.checks[&t.book.cells[t.current].key];
+                    assert_eq!(report["identity_checked"], true, "{report}");
+                    assert_eq!(ui::preflight::status(Some(report)).icon, "shield-check");
+                    s.training_submit("Objective direction","max utility",cx).unwrap();
+                    s.action("Visualize",w,cx);
+                })).unwrap();
+            }
             if stage==6 {
                 for _ in 0..160 {
                     cx.background_executor().timer(Duration::from_millis(200)).await;
@@ -406,4 +433,98 @@ torch.allclose(a, b)"#));
         });
     })
     .detach()
+}
+
+async fn pick_preflight_variables(view: &Entity<Axon>, cx: &mut AsyncWindowContext) {
+    use crate::{edit_smoke::click_at, ui::preflight::candidates};
+    let names = ["basis", "criterion", "features", "truth", "ids"];
+    for _ in 0..100 {
+        cx.background_executor()
+            .timer(Duration::from_millis(100))
+            .await;
+        if cx
+            .update(|_, cx| {
+                let vars = &view.read(cx).tab().lens.vars;
+                names
+                    .iter()
+                    .enumerate()
+                    .all(|(i, name)| candidates(vars, i, "").iter().any(|v| v["name"] == *name))
+            })
+            .unwrap()
+        {
+            break;
+        }
+    }
+    for (slot, name) in names.iter().enumerate() {
+        cx.background_executor()
+            .timer(Duration::from_millis(150))
+            .await;
+        let index = cx
+            .update(|w, cx| {
+                let s = view.read(cx);
+                let picker = s.dialog.as_ref().unwrap().preflight.as_ref().unwrap();
+                let center = picker.rows.bounds_for_item(slot).unwrap().center();
+                let index = candidates(&s.tab().lens.vars, slot, "")
+                    .iter()
+                    .position(|v| v["name"] == *name)
+                    .expect("Missing kernel variable");
+                click_at(center, 1, w, cx);
+                index
+            })
+            .unwrap();
+        cx.background_executor()
+            .timer(Duration::from_millis(160))
+            .await;
+        if slot == 2 {
+            eprintln!("AXON SMOKE Pre-flight inputs");
+            cx.background_executor()
+                .timer(Duration::from_millis(750))
+                .await;
+        }
+        if slot == 3 {
+            cx.update(|w, cx| {
+                for key in ["t", "r", "u"] {
+                    w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+                }
+            })
+            .unwrap();
+            cx.background_executor()
+                .timer(Duration::from_millis(200))
+                .await;
+        }
+        cx.update(|w, cx| {
+            if slot == 3 {
+                let d = view.read(cx).dialog.as_ref().unwrap();
+                assert_eq!(d.field.read(cx).value().as_ref(), "tru");
+                assert!(d.scroll.bounds_for_item(1).is_none());
+                w.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+            } else if index < 4 {
+                let menu = &view.read(cx).dialog.as_ref().unwrap().scroll;
+                let center = menu
+                    .bounds_for_item(index)
+                    .expect("Missing menu option")
+                    .center();
+                click_at(center, 1, w, cx);
+            } else {
+                for _ in 0..index {
+                    w.dispatch_keystroke(Keystroke::parse("down").unwrap(), cx);
+                }
+                w.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+            }
+        })
+        .unwrap();
+    }
+    cx.update(|_, cx| {
+        let picker = view
+            .read(cx)
+            .dialog
+            .as_ref()
+            .unwrap()
+            .preflight
+            .as_ref()
+            .unwrap();
+        assert_eq!(picker.value(""), Some(names.join(" ")));
+        eprintln!("AXON SMOKE Pre-flight selected");
+    })
+    .unwrap();
 }

@@ -5,7 +5,7 @@ impl Search {
     pub(crate) fn picker(&self, d: &Prompt, w: &Window, cx: &Context<Axon>) -> impl IntoElement {
         let p = palette();
         let width = (f32::from(w.viewport_size().width) - 32.).min(690.);
-        let height = f32::from(w.viewport_size().height);
+        let height = f32::from(w.viewport_size().height) - titlebar::inset(w);
         let top = (height * 0.09).min(80.);
         let files = d.kind == "Quick open";
         let mut tabs = row().gap_1();
@@ -164,10 +164,7 @@ impl Search {
                     }),
             );
         }
-        div()
-            .absolute()
-            .inset_0()
-            .occlude()
+        titlebar::backdrop(w)
             .bg(rgba(0x05070c66))
             .flex()
             .justify_center()

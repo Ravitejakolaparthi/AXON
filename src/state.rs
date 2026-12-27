@@ -1,6 +1,9 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+// Historical settings.toml value for following the current theme.
+pub const THEME_ACCENT: u32 = 0x8B9CFF;
+
 #[derive(Deserialize, Serialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -58,7 +61,7 @@ impl Default for Settings {
             minimap: 48.,
             left: 204.,
             right: 440.,
-            primary: 0x8B9CFF,
+            primary: THEME_ACCENT,
             python: String::new(),
             shortcuts: HashMap::new(),
             large_grad: 100.,

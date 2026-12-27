@@ -489,9 +489,10 @@ impl Axon {
             .w(px(
                 (f32::from(w.viewport_size().width) - 36.).clamp(480., 890.)
             ))
-            .h(px(
-                (f32::from(w.viewport_size().height) - 36.).clamp(340., 620.)
-            ))
+            .h(px((f32::from(w.viewport_size().height)
+                - titlebar::inset(w)
+                - 36.)
+                .clamp(340., 620.)))
             .bg(rgb(p.paper))
             .rounded(px(16.))
             .border_1()
@@ -543,10 +544,7 @@ impl Axon {
                         r.child(button("Use for project", "check", "Use for project", true))
                     }),
             );
-        div()
-            .absolute()
-            .inset_0()
-            .occlude()
+        titlebar::backdrop(w)
             .bg(rgba(0x0405109c))
             .flex()
             .justify_center()

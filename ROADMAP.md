@@ -8,14 +8,19 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 
 - [x] Pin upstream GPUI through GPUI Kit, compile on Arch, verify IPC, dispatch and native windows.
 - [x] Add tabs, explorer, outline, status, resizable side panels, commands, settings and Zen.
+- [x] Remove New, Open and Save from the tab row and keep Code and Markdown insertion in the notebook footer.
+- [x] Remove Run/Interrupt and Settings beside the Carbon environment selector while keeping cell Run and sidebar Settings.
 - [x] Add rounded notebook cells, inset panels, five theme presets with Carbon as the default, per-token color overrides and embedded JetBrains Mono with a font picker.
 - [x] Integrate Alacritty PTYs, tabs, resizable splits, scrollback search, selection, copy, paste, shell choice and terminal focus handling.
 - [x] Add a multi-root explorer, native file and folder choosers, project and tab shortcuts, recursive expansion, safe file operations, workspace search and text editing.
+- [x] Integrate the Windows caption into the workspace toolbar with native window hit testing and preserve the controls in Zen and dialogs.
+- [ ] Verify dragging, Snap Layouts, minimize, maximize, restore and close prompts on a Windows desktop at mixed display scales.
 - [x] Toggle the sidebar from the AXON logo and keep the terminal action above Settings.
 - [x] Use the monochrome A in both toolbars, the Linux launcher, X11 window and Windows executable resources.
 - [ ] Check the Windows executable icon in Explorer, the taskbar and Alt+Tab at multiple display scales.
 - [x] Search file names, current sources and workspace contents with live results, match previews, case, whole-word and regex options, and keyboard navigation.
-- [x] Add a rounded, categorized settings popup with live previews, search, per-page defaults, save on close and explicit Cancel. Verify persistence after restart.
+- [x] Add searchable Settings tabs with per-tab defaults, save on close and explicit Cancel. Verify persistence after restart.
+- [x] Compare themes, choose an accent and adjust notebook typography, corners and syntax colors alongside a live cell preview.
 - [x] Replace the execution History panel with Git source control. Show local and remote branches, commit graphs, file and notebook diffs, staging, commits, fetch, fast-forward pull and confirmed push.
 - [ ] Add hunk staging, a three-way conflict editor, stash management and remote authentication tests against a hosted repository.
 - [ ] Add a keybinding editor, Git ignore support, incremental indexing, cross-filesystem moves and desktop-specific picker and Trash testing.
@@ -73,6 +78,7 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [x] Evaluate seven new synthetic tasks, paired automatic and guided fault probes and independent dataset corruptions before tuning any rules.
 - [x] Check registered sample IDs across shuffles, batches and splits for same-length target permutations.
 - [x] Guard selected cells with a one-batch PyTorch forward and backward check and stop queued runs on failure.
+- [x] Show the last Pre-flight result on guarded cells and the toolbar. Select live kernel variables from searchable, role-specific dropdowns and separate missing gradients from blocking errors.
 - [x] Save per-cell local execution records with source, Git revision, environment, seed evidence, settings, metrics and dataset fingerprints.
 - [ ] Extend checks to transformed datasets, multiple model inputs and loader-driven training. Measure hashing and copy costs on GPU. Add environment restoration and retention controls.
 - [ ] Distinguish teacher, alternating optimizers, closure steps and evaluation phases with explicit per-phase scopes.

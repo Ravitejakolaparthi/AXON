@@ -275,7 +275,8 @@ impl Axon {
         let v = self.viewer.as_ref().unwrap();
         let p = palette();
         let size = w.viewport_size();
-        let (ww, wh) = (f32::from(size.width), f32::from(size.height));
+        let inset = titlebar::inset(w);
+        let (ww, wh) = (f32::from(size.width), f32::from(size.height) - inset);
         let (width, height) = ((ww - 84.).max(260.), (wh - 156.).max(160.));
         let scale = (width / v.width).min(height / v.height) * v.zoom;
         let (iw, ih) = (v.width * scale, v.height * scale);
@@ -313,7 +314,7 @@ impl Axon {
                 if let Some(v) = s.viewer.as_mut() {
                     let point = [
                         f32::from(e.position.x) - (ww - width) / 2.,
-                        f32::from(e.position.y) - (wh - height) / 2. - 8.,
+                        f32::from(e.position.y) - inset - (wh - height) / 2. - 8.,
                     ];
                     if let Some(old) = v.pointer
                         && e.pressed_button == Some(MouseButton::Left)
@@ -431,10 +432,7 @@ impl Axon {
                         .truncate(),
                     ),
             );
-        div()
-            .absolute()
-            .inset_0()
-            .occlude()
+        titlebar::backdrop(w)
             .bg(rgba(0x040510cc))
             .flex()
             .items_center()

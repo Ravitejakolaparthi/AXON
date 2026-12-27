@@ -95,7 +95,7 @@ optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
 
 1. Open **Neural Lens → Diagnostics → Data → Register** and enter `X y ids`. Register trusted data before shuffling. Each integer ID must be unique. AXON keeps one reference in kernel memory using feature and label digests. A successful new registration replaces it.
 2. In a second cell, run `order = torch.randperm(len(X))` and `xb, yb, ib = X[order], y[order], ids[order]`. Use **Audit dataset** with `xb yb ib`. For two splits use `X_train y_train ids_train X_val y_val ids_val`. A joint shuffle should pass. Try `yb = yb.roll(1)` and repeat the audit to see mismatched labels. Rerun the second cell to restore alignment.
-3. Put the code below in a third cell. Select it and choose **Pre-flight** in the toolbar or **Guard training cell** in the command palette. Enter `model criterion xb yb ib`. AXON checks the batch immediately. Click **Run** to train. The check repeats before each execution of this cell, including **Run all** and **Visualize**. A failure stops the queue and preserves the previous cell output.
+3. Put the code below in a third cell. Select it and choose **Pre-flight** in the toolbar or **Guard training cell** in the command palette. Select `model` for **Model**, `criterion` for **Loss**, `xb` for **Inputs**, `yb` for **Labels** and `ib` for **IDs**. Choose **Check & guard** to test the batch. Click **Run** to train. The check repeats before each execution of this cell, including **Run all** and **Visualize**. A failure stops the queue and preserves the previous cell output.
 
 ```python
 optimizer.zero_grad()
@@ -108,6 +108,8 @@ optimizer.step()
 The guard accepts existing names only. Omit the fifth name to skip the ID check. With IDs, AXON checks all supplied rows against the registered reference. Unknown or repeated IDs, changed feature or label bytes, and dtype changes merit review. Apply the check before augmentation. A reference made after corruption cannot reveal the original pairing.
 
 The dry run copies the PyTorch module and loss, clones the first 32 rows or fewer, and runs one forward and backward pass. It checks finite inputs, outputs, scalar loss and gradients. It reports unused trainable parameters and stops if no gradient reaches the model. It restores Python, NumPy and PyTorch default random generators and never calls the optimizer. Allow memory for the copies. Use trusted code only. Custom forwards, hooks and losses can have external side effects. The check covers the specified call `criterion(model(xb), yb)`. A cell that loads other data or changes the model later can still fail.
+
+Pre-flight lists variables from the current kernel. Run your setup cells first. Search a dropdown by name, type or shape, then click a result or use the arrow keys and Enter. Escape closes the dropdown. Leave **IDs** empty to skip verification. Use **Type names** to paste a full set of names or supply a variable outside the first 1,000 public entries. Browsing the lists never runs a model or loss. Hover over the shield on the cell or toolbar for the last result. An amber alert means the check passed with missing gradients. A red cross means the check failed. Open **Neural Lens → Diagnostics → Data** for details.
 
 Choose **Remove pre-flight** to disarm the selected cell. Guards live in the open tab. Restarting the kernel clears registered IDs, so run setup and register the original data again before using an ID guard. Closing the tab clears its guards.
 
@@ -240,13 +242,17 @@ Pyrefly reads code in notebook order through the target cell. It can see unsaved
 
 ### Appearance
 
-Press **Ctrl+,** or use the Settings gear. Expand a category to jump to a section. **Ctrl+F** filters categories and shortcuts. **Esc** clears a search first. Use **Ctrl+Shift+E** to focus the navigation pane, **↑/↓** to switch categories, and **Apply** or **Ctrl+S** to save and stay open. **OK**, **×** and **Esc** save and close Settings. Choose **Cancel** to discard changes since the last save.
+Press **Ctrl+,** or use the Settings gear. Select a tab or press **↑/↓** to switch tabs. **Ctrl+F** filters tabs and shortcuts. **Esc** clears the search first. **Apply** or **Ctrl+S** saves and keeps Settings open. **Done**, **×** and **Esc** save and close. **Cancel** discards changes since the last save. **Reset tab** restores the defaults for the current tab.
 
-Under **Appearance** choose Carbon, [Ayu Dark](https://github.com/ayu-theme/ayu-colors/blob/master/themes/dark.yaml), Tokyo Night, One Dark Pro or Nord from **Color Theme**. AXON defaults to Carbon unless you have saved a theme. Each preset sets the notebook chrome, Settings popup, editor syntax, terminal palette and selection colors. Choose **Syntax colors** to override individual tokens such as keywords or comments with a six-digit hex value. Clear a token's value to return to the current preset. Overrides persist across theme changes.
+Under **Appearance**, select a tile to preview Carbon (the default), [Ayu Dark](https://github.com/ayu-theme/ayu-colors/blob/master/themes/dark.yaml), Tokyo Night, One Dark Pro or Nord. Each theme sets the notebook chrome, editor syntax, terminal palette and selection colors. The first **Accent color** swatch follows the theme. Pick any of the seven other colors to keep that accent when switching themes.
 
-**Icon Theme** previews the icons used in Explorer, tabs, Quick Open, search results and Source Control. Choose [Symbols](https://github.com/miguelsolorio/vscode-symbols) (default) or AXON. The Symbols icons and associations come from [zed-symbols](https://github.com/sebastiandotdev/zed-symbols) 1.2.0 under the MIT license.
+The sample cell previews the font, line height, corner radius and syntax colors without running code. **Font family** searches installed fonts. The editor and terminal share the selected family and size. JetBrains Mono ships in regular, italic, bold and bold italic. Use a monospace family to keep the terminal grid aligned.
 
-**Font family** searches installed fonts and includes a preview. The editor and terminal share the selected family and size. JetBrains Mono ships in regular, italic, bold and bold italic. Use a monospace family to keep the terminal grid aligned. **Corner Radius** accepts 0–24 pixels. Appearance changes preview live. The Keymap page lists default shortcuts. To add custom bindings, use **Edit in settings.toml** and relaunch after saving.
+Click a dot beside **Syntax colors** to edit a common token, or open the menu for all tokens. Enter a six-digit hex value to override a color across themes. Clear the value to restore the theme color.
+
+**File icons** switches between [Symbols](https://github.com/miguelsolorio/vscode-symbols) (default) and AXON in Explorer, tabs, Quick Open, search results and Source Control. The Symbols icons and associations come from [zed-symbols](https://github.com/sebastiandotdev/zed-symbols) 1.2.0 under the MIT license.
+
+**Keymap** lists default shortcuts. To add custom bindings, open **settings.toml** from the footer and relaunch after saving.
 
 ### Integrated terminal
 

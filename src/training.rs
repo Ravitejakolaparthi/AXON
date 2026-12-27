@@ -285,7 +285,15 @@ impl Axon {
                             .get(&key)
                             .map(|n| n.join(" "))
                             .unwrap_or_default();
+                        // A deferred type preview from another cell can cover the dialog.
+                        for editor in self.tab().editors.values() {
+                            editor.update(cx, |e, cx| e.clear_hover_state(cx));
+                        }
                         self.prompt(cmd, vec![], &value, w, cx);
+                        self.focus.focus(w, cx);
+                        if self.tab().pid != 0 && self.tab().state == "Idle" {
+                            self.send(json!({"cmd":"variables"}), cx);
+                        }
                     }
                 }
                 "Run history" => {

@@ -73,6 +73,42 @@ def test_limits():
     assert len(t["trace"]) == 3 and t["notice"]
 
 
+def test_preflight_choices_are_passive_and_role_specific():
+    class Custom(torch.nn.Module):
+        def forward(self, *_):
+            raise AssertionError("Browsing must not call the model")
+
+    def loss_fn(*_):
+        raise AssertionError("Browsing must not call the loss")
+
+    rows = lens.variables(
+        {
+            "net": Custom(),
+            "criterion": torch.nn.CrossEntropyLoss(),
+            "fn": loss_fn,
+            "features": torch.ones(3, 2),
+            "labels": torch.arange(3),
+            "ids": np.arange(3),
+            "scalar": torch.tensor(0),
+            "empty": torch.empty(0, 3),
+            "weights": torch.nn.Parameter(torch.ones(2)),
+            "Class": Custom,
+            "fn()": loss_fn,
+        }
+    )
+    json.dumps(rows)
+    assert {
+        r["name"]: r["preflight_roles"] for r in rows if "preflight_roles" in r
+    } == {
+        "net": ["model", "loss"],
+        "criterion": ["loss"],
+        "fn": ["loss"],
+        "features": ["batch"],
+        "labels": ["batch", "ids"],
+        "ids": ["ids"],
+    }
+
+
 def test_stats():
     for x in [
         torch.tensor(3),

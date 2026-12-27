@@ -228,7 +228,7 @@ fn hex(s: &str) -> Option<u32> {
 }
 pub fn apply(cfg: &Settings, cx: &mut App) {
     let mut p = Palette::named(&cfg.theme);
-    if cfg.primary != 0x8B9CFF {
+    if cfg.primary != THEME_ACCENT {
         p.accent = cfg.primary & 0xffffff
     }
     CURRENT.set(p);

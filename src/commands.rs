@@ -212,6 +212,7 @@ impl Axon {
             }
         });
         self.dialog = Some(Prompt {
+            preflight: (kind == "Guard training cell").then(|| ui::preflight::Picker::new(value)),
             search: None,
             comparison: None,
             kind: kind.into(),
@@ -256,6 +257,16 @@ impl Axon {
             self.open_search_result(d.index, w, cx);
             return;
         }
+        let pick = if let Some(d) = &self.dialog
+            && let Some(picker) = &d.preflight
+        {
+            let Some(names) = picker.value(&d.field.read(cx).value()) else {
+                return;
+            };
+            Some(names)
+        } else {
+            pick
+        };
         let opts = self.choices(cx);
         let Some(d) = self.dialog.take() else { return };
         self.focus.focus(w, cx);
@@ -429,13 +440,7 @@ impl Axon {
                 self.dirty(self.active, cx)
             }
             "Syntax colors" if d.options.contains(&value) => {
-                self.prompt(
-                    &format!("Color · {value}"),
-                    vec![],
-                    &format!("#{:06x}", theme::token_color(&self.settings, &value)),
-                    w,
-                    cx,
-                );
+                self.edit_token_color(&value, w, cx);
             }
             k if k.starts_with("Color · ") => self.appearance(k, value, w, cx),
             "Find in terminal" | "Paste multiple lines?" => {
@@ -450,6 +455,11 @@ impl Axon {
     pub fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = e.keystroke.key.as_str();
         let m = &e.keystroke.modifiers;
+        if self.preflight_key(k, w, cx) {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
         if let Some(d) = &self.dialog {
             match k {
                 "p" | "f"

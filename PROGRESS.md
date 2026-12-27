@@ -8,6 +8,36 @@ This local development release runs on the tested Arch Linux desktop. It is suit
 - The isolated icon changes passed 50 Rust tests with one ignored. The working tree including other local changes passed the locked release build, installation staging with tracked examples, desktop entry validation, `scripts/smoke-project.sh` and `scripts/test.sh` (53 Rust and 89 Python tests passed, one Rust test ignored).
 - The Windows build script produced nine icon sizes from 16 to 256 px. LLVM linked them into a test executable under group ID 1. The full Windows application and Explorer display remain untested.
 
+## Pre-flight dropdowns · 2026-12-27
+
+- On a repeat run, the default desktop smoke stopped after stage 4 because the fourth cell had no visible bounds for a simulated click. All 14 stages passed on X11 with `GPUI_X11_SCALE_FACTOR=1`. The cause of the difference remains unverified.
+- Five searchable dropdowns use the current kernel's variable list. The list includes up to 1,000 public entries. Type names remains available for other variables. Filtered choices use metadata only, and custom PyTorch modules can appear under both Model and Loss.
+- All 14 native Linux smoke stages passed. The test selected five live variables by mouse and keyboard, filtered Labels with a partial name, and checked the registered IDs before training. Visual review covered the open Inputs menu and completed setup in Carbon at 1280×800.
+- The locked release build and `scripts/test.sh` passed with 53 Rust tests and 89 Python tests. One Rust test was ignored. Other display scales and platforms were not visually tested.
+
+## Notebook toolbar · 2026-12-27
+
+- Removed the Run/Interrupt and Settings buttons beside Carbon’s environment selector. `scripts/smoke-project.sh` passed the workspace and settings restart checks. Button placement was checked in source only.
+- Removed New, Open and Save from the tab row and Code and Markdown from beside Minimap. The locked UI smoke build and `scripts/smoke-edit.sh` passed, including insertion of both cell types from the notebook footer. The test does not check toolbar appearance.
+
+## Pre-flight UI · 2026-12-27
+
+- The setup dialog identifies each variable by role. The cell and toolbar shields show the last result. Diagnostics separates the batch metrics, ID status, missing gradients and errors.
+- The native Linux smoke passed all 14 stages using a temporary notebook. It kept incomplete setup open, submitted five names with Enter and verified a 16-row batch with registered IDs before training. Visual review at 1280×800 in Carbon caught an editor hover covering the dialog. Opening setup now clears those previews, and a second capture confirmed the fix.
+- The full suite passed 51 Rust tests and 88 Python tests with one ignored Rust test. Formatting, Clippy, the Rust tests, desktop smoke and locked release build passed after the hover fix. Unit tests cover the warning and failure icons. Visual review covered setup and success only.
+
+## Windows title bar · 2026-12-27
+
+- The Windows workspace toolbar now includes minimize, maximize or restore, and close. GPUI draws the icons and routes caption hit tests through Win32. Close uses the existing window close callback for settings, unsaved tabs and live terminals. Other platforms retain their standard window decorations.
+- The locked workspace check passed for `x86_64-pc-windows-msvc` with all targets and features from Linux using Rust 1.100.1, clang-cl and Wine headers. This checks compilation only. GPUI uses placeholder D3D shaders for this cross-check. No Windows executable was produced.
+- On Linux, Clippy and 50 default Rust tests passed. With `GPUI_X11_SCALE_FACTOR=1 AXON_PREVIEW_TITLEBAR=1`, the project, editor, private-bus chooser and plot smokes passed. The project test clicked Exit Zen, checked that Settings blocks the sidebar toggle and verified saved settings after restart. The preview exercises the layout only. Windows caption clicks, snapping, resizing and mixed-DPI behavior still need desktop testing.
+
+## Settings redesign · 2026-12-27
+
+- Six searchable tabs replace the category tree. Appearance shows five theme previews, seven accent choices plus the theme default, and a sample notebook cell alongside the typography controls. Line height is adjustable from 1.0× to 3.0×. The sample never runs.
+- On Linux at 1280×800 with `GPUI_X11_SCALE_FACTOR=1`, the native editor and project smokes passed. The project smoke clicked Nord, Lime, 1.6× line height and AXON file icons. It verified that Cancel reversed a reset and that the saved choices survived restart. Visual checks covered Carbon and Nord. Narrow windows, higher display scales and Windows remain unverified.
+- The locked release build passed. With local IPC enabled, `scripts/test.sh` passed 50 Rust tests and 88 Python tests including real kernels and comparisons with plain PyTorch. The separate real Harper server test passed.
+
 ## Sidebar and search · 2026-12-27
 
 - The AXON logo and Ctrl+B share the sidebar toggle. Carbon keeps the terminal button above Settings and drops the duplicate from the status bar. If both panels cannot fit, opening the sidebar hides Lens.

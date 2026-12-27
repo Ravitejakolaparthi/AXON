@@ -18,6 +18,8 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
             assert_eq!(cfg.theme, "Nord");
             assert_eq!(cfg.icon_theme, "AXON");
             assert_eq!(cfg.font_size, 16.);
+            assert_eq!(cfg.line_height, 1.6);
+            assert_eq!(theme::palette().accent, 0xb2ef44);
             assert_eq!(theme::palette().name, "Nord");
             assert_eq!(component::Theme::global(cx).mono_font_size, px(16.));
             eprintln!("AXON SETTINGS REOPEN PASS");
@@ -74,6 +76,22 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     fs::write(&file,"import torch\n\nclass Classifier(torch.nn.Module):\n    def forward(self, x):\n        return torch.softmax(x, dim=-1)\n").unwrap();
     let wait = |ms| Duration::from_millis(ms);
     cx.background_executor().timer(wait(650)).await;
+    if cx.update(|w, _| titlebar::enabled(w)).unwrap() {
+        cx.update(|w, cx| view.update(cx, |s, cx| s.action("Zen", w, cx)))
+            .unwrap();
+        cx.background_executor().timer(wait(250)).await;
+        cx.update(|w, cx| {
+            assert!(view.read(cx).zen);
+            let exit = point(px(titlebar::toolbar_width(w) - 42.), px(21.));
+            edit_smoke::click_at(exit, 1, w, cx);
+            assert!(
+                !view.read(cx).zen,
+                "Exit Zen must clear the caption buttons"
+            );
+        })
+        .unwrap();
+        cx.background_executor().timer(wait(250)).await;
+    }
     for visible in [false, true] {
         cx.update(|w, cx| {
             crate::edit_smoke::click_at(point(px(23.), px(21.)), 1, w, cx);
@@ -258,6 +276,14 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     })
     .unwrap();
     cx.background_executor().timer(wait(600)).await;
+    cx.update(|w, cx| {
+        if titlebar::enabled(w) {
+            let side = view.read(cx).side;
+            edit_smoke::click_at(point(px(23.), px(21.)), 1, w, cx);
+            assert_eq!(view.read(cx).side, side, "Settings blocks toolbar actions");
+        }
+    })
+    .unwrap();
     exercise_settings(&view, cx).await;
     for _ in 0..5 {
         cx.update(|w, cx| key("down", w, cx)).unwrap();
@@ -494,14 +520,16 @@ async fn writing(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
 // Hit the actual controls so a miswired title-bar button fails this check.
 async fn exercise_settings(view: &Entity<Axon>, cx: &mut AsyncWindowContext) {
     for (target, index) in [
-        ("Color theme", 1),
-        ("Nord", 4),
+        ("Nord", 1),
+        ("Lime", 2),
+        ("Line height", 3),
         ("Icon theme", 3),
         ("AXON", 1),
         ("Close", 0),
         ("Reopen", 0),
         ("Icon theme", 3),
         ("Symbols", 0),
+        ("Reset", 0),
         ("Cancel", 2),
         ("Reopen", 0),
     ] {
@@ -514,19 +542,24 @@ async fn exercise_settings(view: &Entity<Axon>, cx: &mut AsyncWindowContext) {
             let scroll = &s.prefs.as_ref().expect("Settings open").scroll;
             let pane = scroll.bounds();
             let position = match target {
-                "Close" => {
-                    let size = w.viewport_size();
-                    let right =
-                        (size.width + (size.width - px(36.)).clamp(px(320.), px(886.))) / 2.;
-                    let top =
-                        (size.height - (size.height - px(48.)).clamp(px(280.), px(726.))) / 2.;
-                    point(right - px(20.), top + px(16.))
+                "Close" => point(pane.right() - px(43.), pane.top() - px(78.)),
+                "Cancel" => point(pane.right() - px(232.), pane.bottom() + px(32.)),
+                "Reset" => point(pane.left() + px(55.), pane.bottom() + px(32.)),
+                "Nord" => {
+                    let gallery = scroll.bounds_for_item(index).unwrap();
+                    point(gallery.right() - px(50.), gallery.center().y)
                 }
-                "Cancel" => point(pane.right() - px(201.), pane.bottom() + px(25.)),
-                "Color theme" | "Icon theme" => {
+                "Lime" => {
+                    let accents = scroll.bounds_for_item(index).unwrap();
+                    point(accents.left() + px(155.), accents.center().y)
+                }
+                "Line height" | "Icon theme" => {
                     assert!(s.dialog.is_none());
-                    let row = scroll.bounds_for_item(index).unwrap();
-                    point(row.right() - px(32.), row.center().y)
+                    let area = scroll.bounds_for_item(index).unwrap();
+                    // The two columns share the space in a 1 : 1.2 ratio.
+                    let right = area.left() + (area.size.width - px(24.)) / 2.2;
+                    let y = if target == "Line height" { 167. } else { 259. };
+                    point(right - px(16.), area.top() + px(y))
                 }
                 _ => {
                     let d = s.dialog.as_ref().expect("picker should open");
@@ -544,12 +577,21 @@ async fn exercise_settings(view: &Entity<Axon>, cx: &mut AsyncWindowContext) {
             let s = view.read(cx);
             match target {
                 "Nord" => assert_eq!(theme::palette().name, "Nord"),
+                "Lime" => assert_eq!(theme::palette().accent, 0xb2ef44),
+                "Line height" => assert_eq!(s.settings.line_height, 1.6),
+                "Reset" => {
+                    assert_eq!(s.settings.primary, THEME_ACCENT);
+                    assert_eq!(s.settings.line_height, 1.5);
+                    assert_eq!(theme::palette().name, theme::DEFAULT_THEME);
+                }
                 "AXON" | "Symbols" => assert_eq!(s.settings.icon_theme, target),
                 "Close" | "Cancel" => {
                     assert!(s.prefs.is_none(), "{}", s.message);
                     assert_eq!(s.settings.theme, "Nord");
                     assert_eq!(s.settings.icon_theme, "AXON");
                     assert_eq!(Settings::load().theme, "Nord");
+                    assert_eq!(theme::palette().accent, 0xb2ef44);
+                    assert_eq!(s.settings.line_height, 1.6);
                     assert_eq!(Settings::load().icon_theme, "AXON");
                     let t = component::Theme::global(cx);
                     assert_eq!(t.tokens.background.color, t.colors.background);

@@ -1,3 +1,4 @@
+pub(crate) mod preflight;
 use super::*;
 pub use theme::palette;
 
@@ -127,7 +128,9 @@ impl Axon {
             hit(format!("{cmd}-{i}"))
                 .px_1()
                 .rounded(px(6.))
-                .tooltip(move |w, cx| component::tooltip::Tooltip::new(cmd).build(w, cx))
+                .when(cmd != "Guard training cell", |b| {
+                    b.tooltip(move |w, cx| component::tooltip::Tooltip::new(cmd).build(w, cx))
+                })
                 .text_color(rgb(color))
                 .when(!name.is_empty(), |d| d.child(icon(name, color)))
                 .child(title.to_owned())
@@ -179,6 +182,15 @@ impl Axon {
                     palette().green
                 },
             ))
+        }
+        if code && t.lens.study.guards.contains_key(&k) {
+            let state = preflight::status(t.lens.study.checks.get(&k));
+            head = head.child(
+                btn("Guard training cell", state.icon, "", state.color).tooltip(move |w, cx| {
+                    component::tooltip::Tooltip::new(format!("Pre-flight · {}", state.title))
+                        .build(w, cx)
+                }),
+            );
         }
         if t.stale.contains(&k) {
             head = head.child(label("  stale?", palette().gold))
@@ -804,6 +816,7 @@ impl Axon {
         let p = palette();
         let t = self.tab();
         let mut modes = row()
+            .occlude()
             .gap_0()
             .p(px(2.))
             .rounded(px(7.))
@@ -851,7 +864,7 @@ impl Axon {
             .gap_2()
             .text_size(px(12.))
             .child(
-                button("Sidebar", "", "", p.text, cx)
+                titlebar::button("Sidebar", "", "", p.text, cx)
                     .id("axon-logo")
                     .px_1()
                     .child(logo()),
@@ -859,7 +872,7 @@ impl Axon {
             .child(modes)
             .when(width > 765., |r| {
                 r.child(
-                    button("Quick open", "", "", p.text, cx)
+                    titlebar::button("Quick open", "", "", p.text, cx)
                         .bg(rgb(p.side))
                         .border_1()
                         .border_color(rgb(p.border))
@@ -870,14 +883,14 @@ impl Axon {
                 )
             })
             .child(
-                button("Commands", "menu", "", p.sub, cx)
+                titlebar::button("Commands", "menu", "", p.sub, cx)
                     .px_1()
                     .id("carbon-menu"),
             )
             .child(div().flex_1())
             .when(width > 690., |r| {
                 r.child(
-                    button("Python environment", "braces", "", p.gold, cx)
+                    titlebar::button("Python environment", "braces", "", p.gold, cx)
                         .bg(rgb(p.side))
                         .border_1()
                         .border_color(rgb(p.border))
@@ -886,36 +899,10 @@ impl Axon {
                         .child(label(config, p.text).max_w(px(136.)).truncate())
                         .child(icon("chevron-down", p.sub).size(px(12.))),
                 )
-            })
-            .when(!t.is_text(), |r| {
-                r.child(
-                    button(
-                        if t.inflight.is_some() {
-                            "Interrupt"
-                        } else {
-                            "Run"
-                        },
-                        if t.inflight.is_some() {
-                            "square"
-                        } else {
-                            "play"
-                        },
-                        "",
-                        if t.inflight.is_some() { p.red } else { p.green },
-                        cx,
-                    )
-                    .px_1()
-                    .id("carbon-run"),
-                )
+                .child(div().h(px(15.)).w(px(1.)).bg(rgb(p.border)))
             })
             .child(
-                button("Settings", "settings", "", p.sub, cx)
-                    .px_1()
-                    .id("carbon-settings"),
-            )
-            .child(div().h(px(15.)).w(px(1.)).bg(rgb(p.border)))
-            .child(
-                button(
+                titlebar::button(
                     "Sidebar",
                     "panel-left",
                     "",
@@ -925,7 +912,7 @@ impl Axon {
                 .px_1(),
             )
             .child(
-                button(
+                titlebar::button(
                     "Terminal",
                     "panel-bottom",
                     "",
@@ -936,7 +923,7 @@ impl Axon {
                 .id("carbon-terminal"),
             )
             .child(
-                button(
+                titlebar::button(
                     "Lens",
                     "panel-right",
                     "",
@@ -1101,8 +1088,9 @@ impl Render for Axon {
                     })),
             )
         }
+        let toolbar_width = titlebar::toolbar_width(w);
         let top = if carbon {
-            self.carbon_bar(width, show_side, cx)
+            self.carbon_bar(toolbar_width, show_side, cx)
         } else {
             row()
                 .h(px(45.))
@@ -1116,14 +1104,14 @@ impl Render for Axon {
                         .flex_1()
                         .overflow_hidden()
                         .child(
-                            button("Sidebar", "", "", p.text, cx)
+                            titlebar::button("Sidebar", "", "", p.text, cx)
                                 .id("axon-logo")
                                 .px_1()
                                 .gap_2()
                                 .child(logo())
                                 .child(label("AXON", p.text).font_weight(FontWeight::BOLD)),
                         )
-                        .when(width > 850., |r| {
+                        .when(toolbar_width > 850., |r| {
                             r.child(label(" / ", p.comment)).child(
                                 label(
                                     self.dir
@@ -1138,16 +1126,16 @@ impl Render for Axon {
                         }),
                 )
                 .child(
-                    button("Commands", "search", "Search commands", p.sub, cx)
+                    titlebar::button("Commands", "search", "Search commands", p.sub, cx)
                         .px_3()
                         .h(px(29.))
-                        .w(px((width * 0.34).clamp(190., 450.)))
+                        .w(px((toolbar_width * 0.34).clamp(190., 450.)))
                         .gap_2()
                         .bg(rgb(p.paper))
                         .border_1()
                         .border_color(rgb(p.border))
                         .child(div().flex_1())
-                        .when(width > 700., |r| {
+                        .when(toolbar_width > 700., |r| {
                             r.child(label("Ctrl Shift P", p.sub).text_size(px(11.)))
                         }),
                 )
@@ -1156,9 +1144,9 @@ impl Render for Axon {
                         .flex_1()
                         .justify_end()
                         .gap_1()
-                        .when(width > 970., |r| {
+                        .when(toolbar_width > 970., |r| {
                             r.child(
-                                button("Python environment", "braces", "", p.text, cx)
+                                titlebar::button("Python environment", "braces", "", p.text, cx)
                                     .bg(rgb(p.paper))
                                     .border_1()
                                     .border_color(rgb(p.border))
@@ -1191,14 +1179,14 @@ impl Render for Axon {
                                     .child(icon("chevron-down", p.sub)),
                             )
                         })
-                        .child(button(
+                        .child(titlebar::button(
                             "Sidebar",
                             "panel-left",
                             "",
                             if show_side { p.accent } else { p.sub },
                             cx,
                         ))
-                        .child(button(
+                        .child(titlebar::button(
                             "Terminal",
                             "panel-bottom",
                             "",
@@ -1206,10 +1194,14 @@ impl Render for Axon {
                             cx,
                         ))
                         .child(
-                            button(
+                            titlebar::button(
                                 "Lens",
                                 "brain-circuit",
-                                if width > 820. { "Neural Lens" } else { "" },
+                                if toolbar_width > 820. {
+                                    "Neural Lens"
+                                } else {
+                                    ""
+                                },
                                 p.cyan,
                                 cx,
                             )
@@ -1222,12 +1214,9 @@ impl Render for Axon {
             .px_2()
             .flex_none()
             .child(tabs)
-            .child(button("New", "plus", "", p.sub, cx))
-            .child(button("Open", "file", "", p.sub, cx))
             .when(!carbon, |r| {
                 r.child(button("Open folder", "folder-open", "", p.sub, cx))
-            })
-            .child(button("Save", "save", "", p.sub, cx));
+            });
         let tools = row()
             .px_3()
             .h(px(if carbon { 36. } else { 41. }))
@@ -1270,14 +1259,33 @@ impl Render for Axon {
                 )
                 .when(carbon, |r| r.bg(rgb(p.raised)).rounded(px(6.))),
             )
-            .when(available > 700., |r| {
-                r.child(button(
-                    "Guard training cell",
-                    "scan",
-                    "Pre-flight",
-                    p.cyan,
-                    cx,
-                ))
+            .when(available > 390., |r| {
+                let study = &t.lens.study;
+                let state = t
+                    .book
+                    .cells
+                    .get(current)
+                    .filter(|c| study.guards.contains_key(&c.key))
+                    .map(|c| preflight::status(study.checks.get(&c.key)));
+                let (glyph, color) = state
+                    .as_ref()
+                    .map_or(("shield-plus", p.cyan), |s| (s.icon, s.color));
+                let tip = state.map_or_else(
+                    || "Pre-flight · Guard training cell".to_string(),
+                    |s| format!("Pre-flight · {}", s.title),
+                );
+                r.child(
+                    hit("preflight-toolbar")
+                        .flex_none()
+                        .text_color(rgb(color))
+                        .child(icon(glyph, color))
+                        .when(available > 700., |b| b.child("Pre-flight"))
+                        .on_click(cx.listener(|s, _, w, cx| s.action("Guard training cell", w, cx)))
+                        .bg(rgba((color << 8) | 22))
+                        .tooltip(move |w, cx| {
+                            component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                        }),
+                )
             })
             .when(available > 550., |r| {
                 r.child(button(
@@ -1289,22 +1297,6 @@ impl Render for Axon {
                 ))
             })
             .child(div().flex_1())
-            .child(button(
-                "Insert below",
-                "plus",
-                if compact { "" } else { "Code" },
-                p.text,
-                cx,
-            ))
-            .when(!compact, |r| {
-                r.child(button(
-                    "Add Markdown",
-                    "text-cursor",
-                    "Markdown",
-                    p.text,
-                    cx,
-                ))
-            })
             .when(available > 470., |r| {
                 r.child(button(
                     "Minimap",
@@ -1767,11 +1759,19 @@ impl Render for Axon {
                     s.dock.end_resize()
                 }),
             );
-        if !self.zen {
+        let integrated = titlebar::enabled(w);
+        if integrated {
+            let blocked = self.dialog.is_some()
+                || self.prefs.is_some()
+                || self.viewer.is_some()
+                || self.envs.open
+                || self.project.menu.is_some();
+            root = root.child(titlebar::frame(top, self.zen, blocked, w, cx));
+        } else if !self.zen {
             root = root.child(top)
         }
         root = root.child(body).child(status);
-        if self.zen {
+        if self.zen && !integrated {
             root = root.child(div().absolute().top_1().right_2().child(button(
                 "Zen",
                 "minimize",
@@ -1796,7 +1796,9 @@ impl Render for Axon {
             if let Some(search) = &d.search {
                 return root.child(search.picker(d, w, cx));
             }
+            let guard = d.kind == "Guard training cell";
             let hint = match d.kind.as_str() {
+                "Guard training cell" => "Pre-flight",
                 "Close window" if self.dock.has_shells() => {
                     "Closing AXON ends the active shell sessions"
                 }
@@ -1843,10 +1845,13 @@ impl Render for Axon {
                     .shadow_lg()
                     .child(
                         row()
+                            .when(guard, |r| r.gap_2().child(preflight::emblem("shield", p.cyan)))
                             .child(
                                 label(hint.to_owned(), palette().accent)
+                                    .when(guard, |r| r.text_size(px(16.)))
                                     .font_weight(FontWeight::SEMIBOLD),
                             )
+                            .when(guard, |r| r.child(label(format!("Cell {}", current + 1), p.sub)))
                             .child(div().flex_1())
                             .child(hit("cancel-modal").child(icon("x", p.sub)).on_click(
                                 |_, w, cx| {
@@ -1859,7 +1864,7 @@ impl Render for Axon {
                     })
                     .when_some(d.comparison.as_ref(), |r, data| {
                         let mut preview = col().id("source-comparison")
-                            .max_h(px((f32::from(w.viewport_size().height) - 390.).clamp(70., 360.)))
+                            .max_h(px((f32::from(w.viewport_size().height) - titlebar::inset(w) - 390.).clamp(70., 360.)))
                             .overflow_y_scroll().bg(rgb(p.bg)).p_2()
                             .font_family(self.settings.font_family.clone());
                         for line in &data.lines {
@@ -1877,7 +1882,11 @@ impl Render for Axon {
                             "Reload replaces the entire file in this tab and disconnects its kernel. Unsaved edits go to Recover."
                         }, p.sub))
                     })
-                    .child(Input::new(&d.field))
+                    .map(|r| if guard {
+                        r.child(preflight::setup(d, &t.lens.vars, f32::from(w.viewport_size().height) - titlebar::inset(w), cx))
+                    } else {
+                        r.child(Input::new(&d.field))
+                    })
                     .when(d.kind.starts_with("Color · "), |r| {
                         r.child(label(
                             "Use #RRGGBB. Clear the field to restore the theme color.",
@@ -1887,9 +1896,10 @@ impl Render for Axon {
             let mut results = col()
                 .id("command-results")
                 .gap_1()
-                .max_h(px(
-                    (f32::from(w.viewport_size().height) - 225.).clamp(90., 380.)
-                ))
+                .max_h(px((f32::from(w.viewport_size().height)
+                    - titlebar::inset(w)
+                    - 225.)
+                    .clamp(90., 380.)))
                 .overflow_y_scroll()
                 .track_scroll(&d.scroll);
             for (j, value) in self.choices(cx).into_iter().enumerate() {
@@ -1965,12 +1975,11 @@ impl Render for Axon {
                         cx.listener(move |s, _, w, cx| s.submit(Some(value.clone()), w, cx)),
                     ))
             }
-            dialog = dialog.child(results);
+            if !guard {
+                dialog = dialog.child(results);
+            }
             root = root.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .occlude()
+                titlebar::backdrop(w)
                     .bg(rgba(0x05070c88))
                     .flex()
                     .justify_center()

@@ -114,73 +114,13 @@ impl Axon {
             1 => area.child(self.gradient_history(cx)),
             2 => area.child(self.experiment_comparison(cx)),
             _ => {
-                let t = self.tab();
-                let key = t
-                    .book
-                    .cells
-                    .get(t.current)
-                    .map(|c| c.key.as_str())
-                    .unwrap_or("");
-                let mut guard=card().child(format!("Pre-flight · cell {}",t.current+1))
-                    .child(label("Test up to 32 rows on a model copy now and before each run of this cell. A failure stops the queue. Only use trusted model and loss code.",p.sub));
-                let mut controls = row().flex_wrap().child(button(
-                    "Guard training cell",
-                    "scan",
-                    "Guard training cell",
-                    p.cyan,
-                    cx,
-                ));
-                if let Some(names) = s.guards.get(key) {
-                    guard = guard.child(label(names.join("  "), p.text));
-                    controls =
-                        controls.child(button("Remove pre-flight", "", "Remove", p.gold, cx));
-                    if let Some(report) = s.checks.get(key) {
-                        if report["pending"] == true {
-                            guard = guard.child(label("Checking…", p.gold));
-                        } else if let Some(err) = report["error"].as_str() {
-                            guard = guard.child(label(err.to_owned(), p.red));
-                        } else if report["ok"] == true {
-                            guard = guard
-                                .child(label(
-                                    format!(
-                                        "Last check passed · {} rows · loss {} · {} gradients",
-                                        report["rows"],
-                                        number(&report["loss"]),
-                                        report["gradients"]
-                                    ),
-                                    p.green,
-                                ))
-                                .child(label(
-                                    format!(
-                                        "Output {} · {}",
-                                        report["shape"],
-                                        if report["identity_checked"] == true {
-                                            "IDs verified"
-                                        } else {
-                                            "IDs unchecked"
-                                        }
-                                    ),
-                                    p.sub,
-                                ));
-                            if let Some(missing) =
-                                report["missing"].as_array().filter(|a| !a.is_empty())
-                            {
-                                guard = guard.child(label(
-                                    format!(
-                                        "No gradient · {}",
-                                        missing.iter().map(fmt).collect::<Vec<_>>().join(", ")
-                                    ),
-                                    p.gold,
-                                ));
-                            }
-                        }
-                    }
-                }
-                area = area.child(guard.child(controls));
-                area=area.child(card().child("Dataset integrity")
+                area = area.child(self.preflight_card(cx));
+                area = area.child(card()
+                    .child(row().gap_2().child(icon("database",p.blue))
+                        .child(label("Dataset integrity", p.text).font_weight(FontWeight::SEMIBOLD)))
                     .child(label("Register X y ids before shuffling. Audit a batch or two splits with the same IDs. Registering again replaces the reference.",p.sub))
                     .when(s.registered>0,|r|r.child(label(format!("{} reference samples",s.registered),p.cyan)))
-                    .child(row().flex_wrap().child(button("Register dataset","plus","Register",p.text,cx)).child(button("Audit dataset","scan","Audit dataset",p.cyan,cx))));
+                    .child(row().flex_wrap().child(button("Register dataset","database-plus","Register",p.text,cx)).child(button("Audit dataset","scan","Audit dataset",p.cyan,cx))));
                 let data = &s.audit;
                 if data["pending"] == true {
                     return area.child(label("Scanning rows…", p.gold));
@@ -235,6 +175,157 @@ impl Axon {
                 area
             }
         }
+    }
+
+    fn preflight_card(&self, cx: &Context<Self>) -> Div {
+        let p = palette();
+        let t = self.tab();
+        let study = &t.lens.study;
+        let key = t.book.cells.get(t.current).map_or("", |c| c.key.as_str());
+        let names = study.guards.get(key);
+        let report = names.and_then(|_| study.checks.get(key));
+        let state = preflight::status(report);
+        let (glyph, title) = if names.is_some() {
+            (state.icon, state.title)
+        } else {
+            ("shield-plus", "No guard set")
+        };
+        let mut guard = card()
+            .gap_2()
+            .border_1()
+            .border_color(rgba((state.color << 8) | 56))
+            .child(
+                row()
+                    .gap_2()
+                    .child(preflight::emblem(glyph, state.color))
+                    .child(
+                        col()
+                            .flex_1()
+                            .child(
+                                row()
+                                    .flex_wrap()
+                                    .child(
+                                        label("Pre-flight", p.text)
+                                            .text_size(px(14.))
+                                            .font_weight(FontWeight::SEMIBOLD),
+                                    )
+                                    .child(
+                                        label(format!("Cell {}", t.current + 1), p.sub)
+                                            .text_size(px(11.)),
+                                    ),
+                            )
+                            .child(label(title, state.color)),
+                    ),
+            );
+        let Some(names) = names else {
+            return guard
+                .child(label("Check up to 32 rows on a model copy before each run. A failure stops the queue.", p.sub))
+                .child(row().child(button("Guard training cell", "shield-plus", "Guard training cell", p.cyan, cx)
+                    .bg(rgba((p.cyan << 8) | 24))));
+        };
+        guard = guard.child(
+            row()
+                .flex_wrap()
+                .gap_1()
+                .children(names.iter().zip(preflight::roles_list()).map(
+                    |(name, (glyph, _, _, color))| {
+                        row()
+                            .min_w_0()
+                            .px_1()
+                            .py(px(2.))
+                            .rounded(px(4.))
+                            .bg(rgb(p.raised))
+                            .child(icon(glyph, color).size(px(13.)))
+                            .child(
+                                label(name.clone(), p.text)
+                                    .truncate()
+                                    .font_family(self.settings.font_family.clone())
+                                    .text_size(px(11.)),
+                            )
+                    },
+                )),
+        );
+        if let Some(r) = report {
+            if let Some(err) = r["error"].as_str() {
+                guard = guard.child(
+                    label(err.to_owned(), p.red)
+                        .bg(rgba((p.red << 8) | 16))
+                        .p_2()
+                        .rounded(px(6.)),
+                );
+            } else if r["ok"] == true {
+                let mut metrics = col().bg(rgb(p.bg)).p_2().gap_1().rounded(px(7.));
+                for (glyph, name, value) in [
+                    ("rows-3", "Rows checked", fmt(&r["rows"])),
+                    ("box", "Output shape", fmt(&r["shape"])),
+                    ("sigma", "Loss", number(&r["loss"])),
+                    ("activity", "Gradients", fmt(&r["gradients"])),
+                ] {
+                    metrics = metrics.child(
+                        row()
+                            .gap_2()
+                            .child(icon(glyph, p.sub).size(px(14.)))
+                            .child(label(name, p.sub).flex_1())
+                            .child(
+                                label(value, p.text).font_family(self.settings.font_family.clone()),
+                            ),
+                    );
+                }
+                let verified = r["identity_checked"] == true;
+                guard = guard.child(metrics).child(
+                    row()
+                        .child(icon(
+                            if verified {
+                                "badge-check"
+                            } else {
+                                "circle-dashed"
+                            },
+                            if verified { p.green } else { p.sub },
+                        ))
+                        .child(label(
+                            if verified {
+                                "Sample IDs verified"
+                            } else {
+                                "Sample IDs unchecked"
+                            },
+                            p.sub,
+                        )),
+                );
+                if let Some(missing) = r["missing"].as_array().filter(|a| !a.is_empty()) {
+                    guard = guard.child(
+                        row()
+                            .items_start()
+                            .child(icon("triangle-alert", p.gold))
+                            .child(
+                                label(
+                                    format!(
+                                        "No gradient · {}",
+                                        missing.iter().map(fmt).collect::<Vec<_>>().join(", ")
+                                    ),
+                                    p.gold,
+                                )
+                                .flex_1(),
+                            ),
+                    );
+                }
+            }
+        }
+        guard.child(
+            row()
+                .flex_wrap()
+                .justify_between()
+                .child(
+                    button("Guard training cell", "pencil", "Edit guard", p.cyan, cx)
+                        .bg(rgba((p.cyan << 8) | 24)),
+                )
+                .child(button(
+                    "Remove pre-flight",
+                    "shield-off",
+                    "Remove",
+                    p.sub,
+                    cx,
+                )),
+        )
     }
 
     fn gradient_history(&self, cx: &Context<Self>) -> Div {

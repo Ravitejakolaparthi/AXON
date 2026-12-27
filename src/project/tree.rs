@@ -303,13 +303,14 @@ impl Axon {
         } else if self.project.roots.len() > 1 {
             entries.push(("Remove folder from workspace", "minus", ""))
         }
-        let height =
-            (entries.len() as f32 * 29. + 14.).min(f32::from(w.viewport_size().height) - 12.);
+        let inset = titlebar::inset(w);
+        let height = (entries.len() as f32 * 29. + 14.)
+            .min(f32::from(w.viewport_size().height) - inset - 12.);
         let x = f32::from(pos.x)
             .min(f32::from(w.viewport_size().width) - 266.)
             .max(0.);
-        let y = f32::from(pos.y)
-            .min(f32::from(w.viewport_size().height) - height - 6.)
+        let y = (f32::from(pos.y) - inset)
+            .min(f32::from(w.viewport_size().height) - inset - height - 6.)
             .max(0.);
         let mut menu = col()
             .id("project-menu")
@@ -345,11 +346,8 @@ impl Axon {
                 .child(label(keys, p.sub).text_size(px(11.))),
             );
         }
-        div()
+        titlebar::backdrop(w)
             .id("project-dismiss")
-            .absolute()
-            .inset_0()
-            .occlude()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|s, _, _, cx| {
