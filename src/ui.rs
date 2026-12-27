@@ -1,5 +1,25 @@
 use super::*;
 pub use theme::palette;
+
+const LOGO: &[u8] = include_bytes!("../assets/axon.svg");
+
+fn logo() -> Img {
+    static IMAGE: std::sync::LazyLock<Arc<Image>> =
+        std::sync::LazyLock::new(|| Arc::new(Image::from_bytes(ImageFormat::Svg, LOGO.to_vec())));
+    img(IMAGE.clone()).size(px(24.)).flex_none()
+}
+
+// X11 expects straight RGBA pixels. Wayland uses the desktop entry via app_id.
+#[cfg(target_os = "linux")]
+pub fn window_icon() -> Option<Arc<image::RgbaImage>> {
+    let tree = resvg::usvg::Tree::from_data(LOGO, &Default::default()).ok()?;
+    let size = tree.size().to_int_size();
+    let mut pixels = resvg::tiny_skia::Pixmap::new(size.width(), size.height())?;
+    resvg::render(&tree, Default::default(), &mut pixels.as_mut());
+    image::RgbaImage::from_raw(size.width(), size.height(), pixels.take_demultiplied())
+        .map(Arc::new)
+}
+
 pub fn row() -> Div {
     div().flex().flex_row().items_center().gap_1()
 }
@@ -831,9 +851,10 @@ impl Axon {
             .gap_2()
             .text_size(px(12.))
             .child(
-                button("Sidebar", "waypoints", "", p.text, cx)
+                button("Sidebar", "", "", p.text, cx)
                     .id("axon-logo")
-                    .px_1(),
+                    .px_1()
+                    .child(logo()),
             )
             .child(modes)
             .when(width > 765., |r| {
@@ -1099,7 +1120,7 @@ impl Render for Axon {
                                 .id("axon-logo")
                                 .px_1()
                                 .gap_2()
-                                .child(icon("waypoints", p.accent).size(px(20.)))
+                                .child(logo())
                                 .child(label("AXON", p.text).font_weight(FontWeight::BOLD)),
                         )
                         .when(width > 850., |r| {

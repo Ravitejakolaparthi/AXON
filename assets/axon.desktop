@@ -4,6 +4,7 @@ Comment=Local deep learning notebook editor and tensor inspector
 Type=Application
 Exec=axon %f
 Icon=axon
+StartupWMClass=axon
 Terminal=false
 Categories=Development;IDE;
 MimeType=application/x-ipynb+json;

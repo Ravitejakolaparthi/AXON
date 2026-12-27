@@ -12,6 +12,8 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [x] Integrate Alacritty PTYs, tabs, resizable splits, scrollback search, selection, copy, paste, shell choice and terminal focus handling.
 - [x] Add a multi-root explorer, native file and folder choosers, project and tab shortcuts, recursive expansion, safe file operations, workspace search and text editing.
 - [x] Toggle the sidebar from the AXON logo and keep the terminal action above Settings.
+- [x] Use the monochrome A in both toolbars, the Linux launcher, X11 window and Windows executable resources.
+- [ ] Check the Windows executable icon in Explorer, the taskbar and Alt+Tab at multiple display scales.
 - [x] Search file names, current sources and workspace contents with live results, match previews, case, whole-word and regex options, and keyboard navigation.
 - [x] Add a rounded, categorized settings popup with live previews, search, per-page defaults, save on close and explicit Cancel. Verify persistence after restart.
 - [x] Replace the execution History panel with Git source control. Show local and remote branches, commit graphs, file and notebook diffs, staging, commits, fetch, fast-forward pull and confirmed push.

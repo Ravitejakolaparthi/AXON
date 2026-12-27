@@ -676,6 +676,9 @@ fn main() {
             theme::apply(&settings, cx);
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
             let opts = WindowOptions {
+                app_id: Some("axon".into()),
+                #[cfg(target_os = "linux")]
+                icon: ui::window_icon(),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
                     title: Some("AXON".into()),

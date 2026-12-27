@@ -2,6 +2,12 @@
 
 This local development release runs on the tested Arch Linux desktop. It is suitable for evaluating real notebooks on copies of your files. The complete research IDE described in the brief remains unfinished.
 
+## Application icon · 2026-12-27
+
+- The approved monochrome A matched the 264 px preview with zero differing pixels. Both toolbar layouts displayed the mark in release builds on Linux. The X11 window reported a 128 × 128 icon and class `axon`. Wayland reported app ID `axon`. KDE resolved the SVG and the local launcher opened AXON.
+- The isolated icon changes passed 50 Rust tests with one ignored. The working tree including other local changes passed the locked release build, installation staging with tracked examples, desktop entry validation, `scripts/smoke-project.sh` and `scripts/test.sh` (53 Rust and 89 Python tests passed, one Rust test ignored).
+- The Windows build script produced nine icon sizes from 16 to 256 px. LLVM linked them into a test executable under group ID 1. The full Windows application and Explorer display remain untested.
+
 ## Sidebar and search · 2026-12-27
 
 - The AXON logo and Ctrl+B share the sidebar toggle. Carbon keeps the terminal button above Settings and drops the duplicate from the status bar. If both panels cannot fit, opening the sidebar hides Lens.
