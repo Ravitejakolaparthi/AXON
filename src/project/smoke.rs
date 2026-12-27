@@ -74,6 +74,16 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     fs::write(&file,"import torch\n\nclass Classifier(torch.nn.Module):\n    def forward(self, x):\n        return torch.softmax(x, dim=-1)\n").unwrap();
     let wait = |ms| Duration::from_millis(ms);
     cx.background_executor().timer(wait(650)).await;
+    for visible in [false, true] {
+        cx.update(|w, cx| {
+            crate::edit_smoke::click_at(point(px(23.), px(21.)), 1, w, cx);
+            let s = view.read(cx);
+            assert_eq!(s.sidebar_visible(w.viewport_size().width.into()), visible);
+            assert!(s.dialog.is_none());
+        })
+        .unwrap();
+        cx.background_executor().timer(wait(180)).await;
+    }
     cx.update(|w, cx| {
         view.update(cx, |s, cx| {
             s.action("Folder path", w, cx);
@@ -154,24 +164,39 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
     cx.background_executor().timer(wait(450)).await;
     cx.update(|w, cx| {
         assert_eq!(
-            view.read(cx).choices(cx).first().map(String::as_str),
-            Some("notebooks/bigram.ipynb")
+            view.read(cx)
+                .dialog
+                .as_ref()
+                .unwrap()
+                .search
+                .as_ref()
+                .unwrap()
+                .results[0]
+                .path,
+            studies.join("bigram.ipynb")
         );
         key("enter", w, cx);
         assert_eq!(view.read(cx).tab().title(), "bigram.ipynb");
         key("ctrl-shift-f", w, cx);
-        view.update(cx, |s, cx| s.submit(Some("softmax".into()), w, cx));
+        for k in ["s", "o", "f", "t", "m", "a", "x"] {
+            key(k, w, cx);
+        }
     })
     .unwrap();
     cx.background_executor().timer(wait(450)).await;
     cx.update(|w, cx| {
         view.update(cx, |s, cx| {
-            let result = s
-                .choices(cx)
-                .into_iter()
-                .find(|x| x.contains("network.py"))
+            let d = s.dialog.as_ref().unwrap();
+            assert_eq!(d.field.read(cx).value().as_ref(), "softmax");
+            let i = d
+                .search
+                .as_ref()
+                .unwrap()
+                .results
+                .iter()
+                .position(|m| m.path.ends_with("network.py"))
                 .unwrap();
-            s.submit(Some(result), w, cx);
+            s.open_search_result(i, w, cx);
         });
     })
     .unwrap();
@@ -185,6 +210,39 @@ async fn exercise(view: Entity<Axon>, cx: &mut AsyncWindowContext) {
                 .selected_text()
                 .to_string(),
             "softmax"
+        );
+        key("ctrl-f", w, cx);
+        let d = view.read(cx).dialog.as_ref().unwrap();
+        assert_eq!(d.kind, "Find");
+        assert_eq!(d.field.read(cx).value().as_ref(), "softmax");
+        for k in ["t", "o", "r", "c", "h"] {
+            key(k, w, cx);
+        }
+    })
+    .unwrap();
+    cx.background_executor().timer(wait(300)).await;
+    cx.update(|w, cx| {
+        let d = view.read(cx).dialog.as_ref().unwrap();
+        assert_eq!(d.search.as_ref().unwrap().results.len(), 3);
+        key("ctrl-shift-f", w, cx);
+        let d = view.read(cx).dialog.as_ref().unwrap();
+        assert_eq!(d.kind, "Search in files");
+        assert_eq!(d.field.read(cx).value().as_ref(), "torch");
+        key("ctrl-f", w, cx);
+    })
+    .unwrap();
+    cx.background_executor().timer(wait(350)).await;
+    cx.update(|w, cx| {
+        let d = view.read(cx).dialog.as_ref().unwrap();
+        assert_eq!(d.search.as_ref().unwrap().results.len(), 3);
+        key("down", w, cx);
+        key("enter", w, cx);
+        let t = view.read(cx).tab();
+        let editor = t.editors[&t.book.cells[0].key].read(cx);
+        assert_eq!(editor.selected_text().to_string(), "torch");
+        assert_eq!(
+            editor.selected_range().start,
+            editor.value().match_indices("torch").nth(1).unwrap().0
         );
         key("ctrl-tab", w, cx);
         key("ctrl-tab", w, cx);

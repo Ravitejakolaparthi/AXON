@@ -161,7 +161,8 @@ impl Axon {
             InputState::new(w, cx)
                 .placeholder(match kind {
                     "Settings" => "Search settings",
-                    "Quick open" => "Search files by name or path",
+                    "Quick open" => "Type a file name or path",
+                    "Find" => "Find text in this file",
                     "ML inspector" => "Select a NumPy array or scikit-learn estimator",
                     "Evaluate classification" | "Evaluate regression" => "y_test y_pred [X_test]",
                     "Evaluate probabilities" => "y_test positive_probabilities [X_test]",
@@ -190,12 +191,18 @@ impl Axon {
                 .masked(kind == "Password")
                 .default_value(value.to_owned())
         });
-        cx.subscribe(&field, |s, _, _: &InputEvent, cx| {
-            if let Some(d) = s.dialog.as_mut() {
+        cx.subscribe(&field, |s, field, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change)
+                && let Some(d) = s.dialog.as_mut()
+                && d.field == field
+            {
                 d.scroll.set_offset(point(px(0.), px(0.)));
-                d.index = 0
+                d.index = 0;
+                if d.search.is_some() {
+                    s.refresh_search(cx);
+                }
+                cx.notify()
             }
-            cx.notify()
         })
         .detach();
         field.update(cx, |e, cx| {
@@ -205,6 +212,7 @@ impl Axon {
             }
         });
         self.dialog = Some(Prompt {
+            search: None,
             comparison: None,
             kind: kind.into(),
             field,
@@ -217,36 +225,6 @@ impl Axon {
     pub fn choices(&self, cx: &App) -> Vec<String> {
         let Some(d) = &self.dialog else { return vec![] };
         let s = d.field.read(cx).value().to_lowercase();
-        if d.kind == "Quick open" && !s.is_empty() {
-            let mut scored = d
-                .options
-                .iter()
-                .filter_map(|candidate| {
-                    let path = candidate.to_lowercase();
-                    let base = path.rsplit('/').next().unwrap_or_default();
-                    let rank = if base.starts_with(&s) {
-                        0
-                    } else if base.contains(&s) {
-                        1
-                    } else if path.contains(&s) {
-                        2
-                    } else {
-                        let mut chars = path.chars();
-                        if !s.chars().all(|ch| chars.any(|c| c == ch)) {
-                            return None;
-                        }
-                        3
-                    };
-                    Some((rank, path.len(), candidate))
-                })
-                .collect::<Vec<_>>();
-            scored.sort_unstable();
-            return scored
-                .into_iter()
-                .take(100)
-                .map(|(_, _, v)| v.clone())
-                .collect();
-        }
         d.options
             .iter()
             .filter(|x| x.to_lowercase().contains(&s))
@@ -262,8 +240,6 @@ impl Axon {
                         | "Git find commit"
                         | "Recover"
                         | "Terminal shell"
-                        | "Quick open"
-                        | "Search results"
                 ) {
                     128
                 } else {
@@ -274,6 +250,12 @@ impl Axon {
             .collect()
     }
     pub fn submit(&mut self, pick: Option<String>, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(d) = &self.dialog
+            && d.search.is_some()
+        {
+            self.open_search_result(d.index, w, cx);
+            return;
+        }
         let opts = self.choices(cx);
         let Some(d) = self.dialog.take() else { return };
         self.focus.focus(w, cx);
@@ -313,8 +295,6 @@ impl Axon {
             }
             "Harper suggestions" if d.options.contains(&value) => self.apply_harper(&value, w, cx),
             "Export figure" if !value.is_empty() => self.save_plot(&value, cx),
-            "Quick open" | "Search results" => self.select_result(&value, cx),
-            "Search in files" if !value.is_empty() => self.search_project(Some(value), w, cx),
             "New file" | "New folder" | "New notebook" | "Rename" | "Move to Trash?" => {
                 if let Err(e) = self.file_submit(kind, &value, cx) {
                     self.message = format!("{e:#}")
@@ -433,27 +413,6 @@ impl Axon {
                     lens.page = 2
                 }
             }
-            "Find" if !value.is_empty() => {
-                self.find = value.clone();
-                let t = self.current();
-                let n = t.book.cells.len();
-                if let Some(i) = (1..=n)
-                    .map(|j| (j + t.current) % n)
-                    .find(|&i| t.book.cells[i].source().contains(&value))
-                {
-                    t.jump(i);
-                    if let Some(start) = t.book.cells[i].source().find(&value) {
-                        self.action("Edit", w, cx);
-                        if let Some(editor) = self.editor(w, cx) {
-                            editor.update(cx, |e, cx| {
-                                e.set_selected_range(start..start + value.len(), cx)
-                            })
-                        }
-                    }
-                } else {
-                    self.message = "No matches".into()
-                }
-            }
             "Replace" if !value.is_empty() => {
                 self.find = value;
                 self.prompt("Replace all with", vec![], "", w, cx)
@@ -493,6 +452,18 @@ impl Axon {
         let m = &e.keystroke.modifiers;
         if let Some(d) = &self.dialog {
             match k {
+                "p" | "f"
+                    if d.search.is_some() && m.control && !m.alt && !(k == "p" && m.shift) =>
+                {
+                    let kind = if k == "p" {
+                        "Quick open"
+                    } else if m.shift {
+                        "Search in files"
+                    } else {
+                        "Find"
+                    };
+                    self.open_search(kind, w, cx);
+                }
                 "escape" => {
                     let terminal = matches!(
                         d.kind.as_str(),
@@ -519,10 +490,18 @@ impl Axon {
                 }
                 "enter" => self.submit(None, w, cx),
                 "up" | "down" => {
-                    let len = self.choices(cx).len().max(1);
+                    let len = d
+                        .search
+                        .as_ref()
+                        .map_or_else(|| self.choices(cx).len(), |s| s.results.len())
+                        .max(1);
                     let i = d.index;
                     let next = (i + if k == "up" { len - 1 } else { 1 }) % len;
-                    d.scroll.scroll_to_item(next);
+                    if let Some(search) = &d.search {
+                        search.scroll.scroll_to_item(next, ScrollStrategy::Nearest);
+                    } else {
+                        d.scroll.scroll_to_item(next);
+                    }
                     self.dialog.as_mut().unwrap().index = next;
                 }
                 _ => return,
@@ -1319,7 +1298,23 @@ impl Axon {
                     self.send(json!({"cmd":"variables"}), cx)
                 }
             }
-            "Sidebar" => self.side = if self.side == 0 { 1 } else { 0 },
+            "Sidebar" => {
+                let width = f32::from(w.viewport_size().width);
+                if self.sidebar_visible(width) {
+                    self.side = 0;
+                    if self.project.focus.is_focused(w) {
+                        self.focus.focus(w, cx);
+                    }
+                } else {
+                    self.zen = false;
+                    self.side = 1;
+                    if !self.sidebar_visible(width) {
+                        self.right = false;
+                        self.current().lens.playing = false;
+                    }
+                    self.refresh_project(false, cx);
+                }
+            }
             "Minimap" => self.mini = !self.mini,
             "Lens" => {
                 self.right = !self.right;
@@ -1333,7 +1328,8 @@ impl Axon {
                 }
             }
             "Zen" => self.zen = !self.zen,
-            "Find" | "Replace" | "Evaluate expression" | "Search variables" | "Search graph" => {
+            "Find" => self.open_search(cmd, w, cx),
+            "Replace" | "Evaluate expression" | "Search variables" | "Search graph" => {
                 self.prompt(cmd, vec![], "", w, cx)
             }
             "Toggle run history" => {

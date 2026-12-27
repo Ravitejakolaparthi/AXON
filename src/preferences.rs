@@ -45,6 +45,7 @@ const BINDINGS: &[(&str, &str)] = &[
     ("Open file", "Ctrl O"),
     ("Focus explorer", "Ctrl Shift E"),
     ("Quick open", "Ctrl P"),
+    ("Find in current file", "Ctrl F"),
     ("Search in files", "Ctrl Shift F"),
     ("Git source control", "Ctrl Shift G"),
     ("Commit staged files in Git message field", "Ctrl Enter"),

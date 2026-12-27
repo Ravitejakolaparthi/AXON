@@ -42,6 +42,7 @@ use std::{
 };
 
 struct Prompt {
+    search: Option<project::search::Search>,
     comparison: Option<recovery::Comparison>,
     kind: String,
     field: Entity<InputState>,

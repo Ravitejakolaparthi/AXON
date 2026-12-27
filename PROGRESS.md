@@ -2,6 +2,13 @@
 
 This local development release runs on the tested Arch Linux desktop. It is suitable for evaluating real notebooks on copies of your files. The complete research IDE described in the brief remains unfinished.
 
+## Sidebar and search · 2026-12-27
+
+- The AXON logo and Ctrl+B share the sidebar toggle. Carbon keeps the terminal button above Settings and drops the duplicate from the status bar. If both panels cannot fit, opening the sidebar hides Lens.
+- The native project smoke clicked the logo twice, opened a notebook with a fuzzy file query, selected a workspace match and switched between file and workspace search without losing the query. Down and Enter selected the second occurrence in a Python file. The settings reopen check passed. The editor smoke initially could not see the notebook footer at the desktop scale. Both the editor and terminal smokes passed with `GPUI_X11_SCALE_FACTOR=1`.
+- The locked release build and `scripts/test.sh` passed on Linux with 50 Rust tests and 88 Python tests. The separate Harper test passed. Four search tests cover Unicode offsets, repeated matches, filters, invalid patterns, unsaved source, exclusions, the result cap and file ranking.
+- Text matching is line-based and skips zero-length matches. The picker shows up to 500 results. Workspace scans still have file count and size limits. Windows and very large workspaces were not tested.
+
 ## Training safeguards · 2026-12-26
 
 - The locked release build and `scripts/test.sh` passed with 45 default Rust tests and 88 Python tests. The separate real Harper server test passed. The native writing smoke passed, as did all 14 stages of the desktop smoke with a temporary notebook. It exercised sample registration, guarded training, a saved execution record and a shape diagnostic without executing the invalid cell.

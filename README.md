@@ -160,7 +160,10 @@ Opening a folder switches Explorer and keeps existing tabs open. Use **Add folde
 | Open a folder | Ctrl+K then Ctrl+O, or Ctrl+Alt+O |
 | Toggle Explorer focus, return to editor | Ctrl+Shift+E, Ctrl+1 |
 | Open Git Source Control | Ctrl+Shift+G |
-| Search file paths, search file contents | Ctrl+P, Ctrl+Shift+F |
+| Toggle the sidebar | Click the AXON logo or press Ctrl+B |
+| Find a file by name or path | Ctrl+P |
+| Find text in the current file or notebook | Ctrl+F |
+| Search workspace contents | Ctrl+Shift+F |
 | Command palette, keyboard shortcuts | F1 or Ctrl+Shift+P, Ctrl+K then Ctrl+S |
 | Next tab, previous tab, reopen closed file | Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Shift+T |
 | Save all named files, close all saved tabs | Ctrl+K then S, Ctrl+K then Ctrl+W |
@@ -168,7 +171,17 @@ Opening a folder switches Explorer and keeps existing tabs open. Use **Add folde
 
 With Explorer focused, use arrows to navigate, **Enter** to open, **F2** to rename and **Delete** to request Trash. **Ctrl+N** creates a file, **Ctrl+Shift+N** creates a folder, **Ctrl+D** duplicates, and **Ctrl+X/C/V** cuts, copies and pastes within AXON. Drag an item to move it or right-click for actions such as **Open in terminal**. Moves require a shared filesystem. AXON protects existing destinations and uses `gio trash` after confirmation. If the filesystem lacks Trash support the file stays in place. Recursive copies stop when encountering symlinks.
 
-Open Python modules and UTF-8 text files up to 8 MiB beside notebooks. The workspace search checks saved text and notebook sources, skipping links and common dependency and build directories. It returns the first match on each matching line. Searches stop at 25,000 files, about 96 MiB of input or 500 results and skip files over 4 MiB. Hidden entries are configurable under **Settings → Workspace**.
+Open Python modules and UTF-8 text files up to 8 MiB beside notebooks. Click the AXON logo to show or hide the sidebar. If the window cannot fit both side panels, opening the sidebar closes Lens. The terminal button sits above Settings.
+
+### Search
+
+Switch between **Files**, **In file** and **Workspace** by clicking a tab or pressing its shortcut. Switching keeps your query. Use **↑** and **↓** to choose a result, **Enter** to open it or **Esc** to dismiss the picker.
+
+- **Files** ranks file names, paths and fuzzy matches. For example, type `bgrm` to find `bigram.ipynb`. Recent files come first among equally ranked matches.
+- **In file** searches the active document, including every notebook cell. **Workspace** searches text files and notebook sources across open folders. Both use the current editor text for open files. Select text before opening either search to start with that query.
+- Text search ignores case by default. Toggle **Aa** for case sensitivity, **ab** for whole words or `.*` for regular expressions. Results show a highlighted excerpt, the file path, the cell number for notebooks and the line and column. Each nonempty match on a line has its own result.
+
+The picker shows up to 500 results. Workspace scans skip links and common dependency and build directories and stop after 25,000 files. Content scans skip files over 4 MiB and read up to 96 MiB of files. Hidden entries follow **Settings → Workspace**.
 
 ### Git source control
 

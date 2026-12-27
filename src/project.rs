@@ -1,6 +1,7 @@
 use super::*;
 use anyhow::ensure;
 pub mod files;
+pub mod search;
 #[cfg(feature = "ui-smoke")]
 pub mod smoke;
 pub mod tree;
@@ -17,10 +18,7 @@ pub struct Project {
     clipboard: Option<(PathBuf, bool)>,
     pub chord: Option<Instant>,
     pub closed: Vec<PathBuf>,
-    hits: HashMap<String, files::Match>,
-    pub pending: Option<files::Match>,
-    pub searching: bool,
-    pub limited: bool,
+    pub pending: Option<search::Match>,
     pub loading: HashSet<PathBuf>,
     pub active_prompt: Option<PathBuf>,
 }
@@ -51,10 +49,7 @@ impl Project {
             clipboard: None,
             chord: None,
             closed: vec![],
-            hits: HashMap::new(),
             pending: None,
-            searching: false,
-            limited: false,
             loading: HashSet::new(),
             active_prompt: None,
         }
@@ -205,54 +200,6 @@ impl Axon {
             });
         })
         .detach();
-    }
-    pub fn search_project(
-        &mut self,
-        query: Option<String>,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let kind = if query.is_some() {
-            "Search results"
-        } else {
-            "Quick open"
-        };
-        self.prompt(kind, vec![], "", w, cx);
-        let id = self.dialog.as_ref().unwrap().field.entity_id();
-        self.project.searching = true;
-        self.project.limited = false;
-        self.project.hits.clear();
-        let roots = self.project.roots.clone();
-        let hidden = self.settings.hidden;
-        cx.spawn(async move |weak, cx| {
-            let (options, hits, limited) = cx
-                .background_executor()
-                .spawn(async move { files::search(roots, hidden, query) })
-                .await;
-            let _ = weak.update(cx, |s, cx| {
-                if let Some(d) = &mut s.dialog
-                    && d.field.entity_id() == id
-                {
-                    d.options = options;
-                    s.project.searching = false;
-                    s.project.limited = limited;
-                    s.project.hits = hits;
-                    cx.notify()
-                }
-            });
-        })
-        .detach();
-    }
-    pub fn result_path(&self, value: &str) -> Option<&Path> {
-        self.project.hits.get(value).map(|hit| hit.path.as_path())
-    }
-    pub fn select_result(&mut self, value: &str, cx: &mut Context<Self>) {
-        if let Some(hit) = self.project.hits.get(value).cloned() {
-            let path = hit.path.clone();
-            self.project.pending = Some(hit);
-            self.open(path, cx);
-            cx.notify()
-        }
     }
     pub fn reveal_tab(&mut self, cx: &mut Context<Self>) {
         if let Some(path) = self.tab().path.clone() {
@@ -455,8 +402,7 @@ impl Axon {
                 self.refresh_project(true, cx);
                 self.persist()
             }
-            "Quick open" => self.search_project(None, w, cx),
-            "Search in files" => self.prompt(cmd, vec![], "", w, cx),
+            "Quick open" | "Search in files" => self.open_search(cmd, w, cx),
             "New file" | "New folder" | "New notebook" | "Rename" => {
                 let target = if cmd == "Rename" {
                     self.check_source(&path)?;

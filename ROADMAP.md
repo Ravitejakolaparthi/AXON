@@ -11,6 +11,8 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [x] Add rounded notebook cells, inset panels, five theme presets with Carbon as the default, per-token color overrides and embedded JetBrains Mono with a font picker.
 - [x] Integrate Alacritty PTYs, tabs, resizable splits, scrollback search, selection, copy, paste, shell choice and terminal focus handling.
 - [x] Add a multi-root explorer, native file and folder choosers, project and tab shortcuts, recursive expansion, safe file operations, workspace search and text editing.
+- [x] Toggle the sidebar from the AXON logo and keep the terminal action above Settings.
+- [x] Search file names, current sources and workspace contents with live results, match previews, case, whole-word and regex options, and keyboard navigation.
 - [x] Add a rounded, categorized settings popup with live previews, search, per-page defaults, save on close and explicit Cancel. Verify persistence after restart.
 - [x] Replace the execution History panel with Git source control. Show local and remote branches, commit graphs, file and notebook diffs, staging, commits, fetch, fast-forward pull and confirmed push.
 - [ ] Add hunk staging, a three-way conflict editor, stash management and remote authentication tests against a hosted repository.
@@ -39,7 +41,7 @@ A checked task describes a delivered path. Remaining work under each phase inclu
 - [ ] Exercise simulated power loss. Add recovery diffing and file reload.
 - [ ] Handle multiple headings in a single cell, recursive directory expansion, optimized rich tables, widgets, broad SVG and more math syntax.
 - [x] Show Pyrefly shape inlays and shape diagnostics alongside Harper findings in Python files and notebook cells.
-- [ ] Add broader Pyrefly diagnostics, signature help, auto-import edits, multi-cursor workflows, richer search and full syntax-coloured minimap tokens.
+- [ ] Add broader Pyrefly diagnostics, signature help, auto-import edits, multi-cursor workflows, search include/exclude patterns and full syntax-coloured minimap tokens.
 
 ## Classical ML
 

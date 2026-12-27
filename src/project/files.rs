@@ -213,126 +213,9 @@ pub fn visible(roots: Vec<PathBuf>, expanded: HashSet<PathBuf>, hidden: bool) ->
     }
     rows
 }
-#[derive(Clone)]
-pub struct Match {
-    pub path: PathBuf,
-    pub cell: usize,
-    pub start: usize,
-    pub len: usize,
-}
-pub fn search(
-    roots: Vec<PathBuf>,
-    hidden: bool,
-    query: Option<String>,
-) -> (Vec<String>, HashMap<String, Match>, bool) {
-    let regex = query.as_ref().and_then(|q| {
-        regex::RegexBuilder::new(&regex::escape(q))
-            .case_insensitive(true)
-            .build()
-            .ok()
-    });
-    let mut results = vec![];
-    let mut locations = HashMap::new();
-    let mut files = 0;
-    let mut bytes = 0;
-    let mut stack: Vec<_> = roots.iter().rev().map(|p| (p.clone(), p)).collect();
-    while let Some((dir, root)) = stack.pop() {
-        let Ok(children) = entries(&dir, hidden) else {
-            continue;
-        };
-        for (path, folder, link) in children {
-            if link {
-                continue;
-            }
-            if folder {
-                if !matches!(
-                    path.file_name().and_then(|x| x.to_str()),
-                    Some(
-                        ".git"
-                            | ".venv"
-                            | "__pycache__"
-                            | "node_modules"
-                            | "target"
-                            | ".ipynb_checkpoints"
-                            | "venv"
-                            | ".cache"
-                    )
-                ) {
-                    stack.push((path, root));
-                }
-                continue;
-            }
-            files += 1;
-            if files > 25_000 || bytes > 96 * 1024 * 1024 || results.len() >= 500 && query.is_some()
-            {
-                return (results, locations, true);
-            }
-            let rel = path.strip_prefix(root).unwrap().to_string_lossy();
-            let name = if roots.len() > 1 {
-                format!("{}  /  {rel}", root.display())
-            } else {
-                rel.into_owned()
-            };
-            if let Some(regex) = &regex {
-                let Ok(meta) = path.metadata() else { continue };
-                if meta.len() > 4 * 1024 * 1024 || !meta.is_file() {
-                    continue;
-                }
-                bytes += meta.len();
-                let Ok((book, _)) = read_document(&path) else {
-                    continue;
-                };
-                for (i, c) in book.cells.iter().enumerate() {
-                    let mut offset = 0;
-                    for (n, line) in c.source().split_inclusive('\n').enumerate() {
-                        if let Some(m) = regex.find(line) {
-                            let prefix = if notebook(&path) {
-                                format!(" · cell {}", i + 1)
-                            } else {
-                                String::new()
-                            };
-                            let label = format!(
-                                "{name}{prefix}:{}   {}",
-                                n + 1,
-                                line.trim().chars().take(96).collect::<String>()
-                            );
-                            results.push(label.clone());
-                            locations.insert(
-                                label,
-                                Match {
-                                    path: path.clone(),
-                                    cell: i,
-                                    start: offset + m.start(),
-                                    len: m.len(),
-                                },
-                            );
-                            if results.len() >= 500 {
-                                return (results, locations, true);
-                            }
-                        }
-                        offset += line.len();
-                    }
-                }
-            } else {
-                locations.insert(
-                    name.clone(),
-                    Match {
-                        path,
-                        cell: 0,
-                        start: 0,
-                        len: 0,
-                    },
-                );
-                results.push(name);
-            }
-        }
-    }
-    (results, locations, false)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{child, copy, create, fs, read_document, relocate, search, text_bytes, visible};
+    use super::{child, copy, create, fs, read_document, relocate, text_bytes, visible};
     #[test]
     fn tree_and_safe_operations() {
         let tmp = tempfile::tempdir().unwrap();
@@ -357,8 +240,6 @@ mod tests {
         );
         let (b, raw) = read_document(&root.join("train.py")).unwrap();
         assert_eq!(text_bytes(&b, Some(&raw)), raw);
-        let (results, _, _) = search(vec![root.clone()], false, Some("LOSS".into()));
-        assert_eq!(results.len(), 1);
         assert!(copy(&dir, &dir.join("invalid")).is_err());
         let other = root.join("backup");
         copy(&dir, &other).unwrap();

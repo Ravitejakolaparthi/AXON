@@ -775,6 +775,11 @@ impl Axon {
             )
             .into_any_element()
     }
+    pub fn sidebar_visible(&self, width: f32) -> bool {
+        !self.zen
+            && self.side != 0
+            && (!self.right || width > self.sidebar_width() + self.lens_width(width) + 490.)
+    }
     fn carbon_bar(&self, width: f32, show_side: bool, cx: &Context<Self>) -> Div {
         let p = palette();
         let t = self.tab();
@@ -825,7 +830,11 @@ impl Axon {
             .px_3()
             .gap_2()
             .text_size(px(12.))
-            .child(button("Commands", "waypoints", "", p.text, cx).px_1())
+            .child(
+                button("Sidebar", "waypoints", "", p.text, cx)
+                    .id("axon-logo")
+                    .px_1(),
+            )
             .child(modes)
             .when(width > 765., |r| {
                 r.child(
@@ -956,18 +965,7 @@ impl Render for Axon {
             && self.viewer.is_none()
         {
             let hit = self.project.pending.take().unwrap();
-            if hit.len > 0 {
-                self.current().jump(hit.cell);
-                self.action("Edit", w, cx);
-                if let Some(editor) = self.editor(w, cx) {
-                    editor.update(cx, |e, cx| {
-                        let value = e.value();
-                        if value.get(hit.start..hit.start + hit.len).is_some() {
-                            e.set_selected_range(hit.start..hit.start + hit.len, cx)
-                        }
-                    })
-                }
-            }
+            self.reveal_match(&hit, w, cx);
         }
         if !self.tab().is_markdown() {
             self.current().markdown_mode = MarkdownMode::Source;
@@ -1021,8 +1019,7 @@ impl Render for Axon {
         let lens_width = self.lens_width(width);
         let overlay_lens = self.right && !self.zen && t.lens.wide && width < 835.;
         let side_width = self.sidebar_width();
-        let show_side =
-            !self.zen && self.side != 0 && (!self.right || width > side_width + lens_width + 490.);
+        let show_side = self.sidebar_visible(width);
         let available = width
             - if show_side { side_width + 7. } else { 0. }
             - if self.right && !self.zen && !overlay_lens {
@@ -1097,8 +1094,14 @@ impl Render for Axon {
                         .gap_2()
                         .flex_1()
                         .overflow_hidden()
-                        .child(icon("waypoints", p.accent).size(px(20.)))
-                        .child(label("AXON", p.text).font_weight(FontWeight::BOLD))
+                        .child(
+                            button("Sidebar", "", "", p.text, cx)
+                                .id("axon-logo")
+                                .px_1()
+                                .gap_2()
+                                .child(icon("waypoints", p.accent).size(px(20.)))
+                                .child(label("AXON", p.text).font_weight(FontWeight::BOLD)),
+                        )
                         .when(width > 850., |r| {
                             r.child(label(" / ", p.comment)).child(
                                 label(
@@ -1320,6 +1323,8 @@ impl Render for Axon {
             .child(div().flex_1())
             .child(
                 button("Terminal", "", "", p.sub, cx)
+                    .id("rail-terminal")
+                    .when(self.dock.visible, |b| b.bg(rgb(p.selected)))
                     .size(px(35.))
                     .justify_center()
                     .child(icon("square-terminal", p.sub).size(px(19.))),
@@ -1553,11 +1558,6 @@ impl Render for Axon {
             .h(px(if carbon { 31. } else { 29. }))
             .when(carbon, |r| {
                 r.child(
-                    button("Terminal", "square-terminal", "", p.sub, cx)
-                        .px_1()
-                        .id("status-terminal"),
-                )
-                .child(
                     button("Files", "folder", "", p.sub, cx)
                         .px_1()
                         .id("status-files"),
@@ -1679,6 +1679,23 @@ impl Render for Axon {
                     s.open(path.clone(), cx)
                 }
             }))
+            .capture_action(cx.listener(|s, _: &component::input::Search, w, cx| {
+                // Editors handle Ctrl+F before raw key events reach the window.
+                if s.dialog.as_ref().is_some_and(|d| d.search.is_some()) {
+                    cx.stop_propagation();
+                    s.open_search("Find", w, cx);
+                } else if s.dialog.is_none()
+                    && s.prefs.is_none()
+                    && !s.envs.open
+                    && s.viewer.is_none()
+                    && s.tab()
+                        .editors
+                        .values()
+                        .any(|e| e.focus_handle(cx).is_focused(w))
+                {
+                    s.shortcut("ctrl-f", "Find", w, cx);
+                }
+            }))
             .capture_action(
                 cx.listener(|s, _: &component::input::ToggleCodeActions, w, cx| {
                     if s.dialog.is_none() && s.prefs.is_none() && s.harper_status().is_some() {
@@ -1755,6 +1772,9 @@ impl Render for Axon {
             root = root.child(self.file_menu(pos, w, cx))
         }
         if let Some(d) = &self.dialog {
+            if let Some(search) = &d.search {
+                return root.child(search.picker(d, w, cx));
+            }
             let hint = match d.kind.as_str() {
                 "Close window" if self.dock.has_shells() => {
                     "Closing AXON ends the active shell sessions"
@@ -1765,13 +1785,6 @@ impl Render for Axon {
                 "Git repositories" => "Select a workspace folder",
                 "Git filter commits" => "Show commits reachable from a branch",
                 "Git publish branch" => "Choose a remote for this branch",
-                "Quick open" | "Search results" if self.project.searching => "Searching workspace…",
-                "Quick open" | "Search results" if self.project.limited => {
-                    "Results limited · Narrow your search"
-                }
-                "Quick open" | "Search results" if d.options.is_empty() => {
-                    "No matches in workspace"
-                }
                 "Open path" => "Open file or folder by path",
                 "Folder path" => "Enter a folder path",
                 "Open" => "Open file",
@@ -1920,11 +1933,6 @@ impl Render for Axon {
                         item = item.child(icon("check", p.accent))
                     }
                 } else {
-                    if matches!(d.kind.as_str(), "Quick open" | "Search results")
-                        && let Some(path) = self.result_path(&value)
-                    {
-                        item = item.child(symbols::icon(&self.settings.icon_theme, path, None));
-                    }
                     item = item
                         .child(div().flex_1().truncate().child(value.clone()))
                         .when(d.kind == "Font family", |r| {
