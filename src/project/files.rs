@@ -1,7 +1,11 @@
 //! Local project operations. Never follow links during recursive scans or copies.
 use super::*;
 use anyhow::{Context as _, ensure};
+#[cfg(unix)]
 use rustix::fs::{CWD, RenameFlags, renameat_with};
+
+#[cfg(windows)]
+mod windows;
 
 pub fn notebook(path: &Path) -> bool {
     path.extension()
@@ -48,26 +52,31 @@ pub fn text_bytes(book: &Book, original: Option<&[u8]>) -> Vec<u8> {
 /// Resolve relative to an open directory without following symlinks, including
 /// intermediate components. Never block the worker on a FIFO.
 pub fn preview_bytes(root: &Path, relative: &Path) -> Option<Vec<u8>> {
-    use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
-    use std::io::Read;
     const MAX: u64 = 16 * 1024 * 1024;
-    let dir = fs::File::open(root).ok()?;
-    let fd = openat2(
-        &dir,
-        relative,
-        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
-    )
-    .ok()?;
-    let file = fs::File::from(fd);
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > MAX {
-        return None;
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+        use std::io::Read;
+        let dir = fs::File::open(root).ok()?;
+        let fd = openat2(
+            &dir,
+            relative,
+            OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
+        )
+        .ok()?;
+        let file = fs::File::from(fd);
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() || meta.len() > MAX {
+            return None;
+        }
+        let mut data = Vec::new();
+        file.take(MAX + 1).read_to_end(&mut data).ok()?;
+        (data.len() as u64 <= MAX).then_some(data)
     }
-    let mut data = Vec::new();
-    file.take(MAX + 1).read_to_end(&mut data).ok()?;
-    (data.len() as u64 <= MAX).then_some(data)
+    #[cfg(windows)]
+    windows::preview_bytes(root, relative, MAX)
 }
 pub fn child(parent: &Path, name: &str) -> anyhow::Result<PathBuf> {
     let name = name.trim();
@@ -96,8 +105,11 @@ pub fn create(path: &Path, folder: bool) -> anyhow::Result<()> {
 }
 pub fn relocate(from: &Path, to: &Path) -> anyhow::Result<()> {
     ensure!(!to.starts_with(from), "Choose another destination");
+    #[cfg(unix)]
     renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)
         .context("Cannot move item without replacing a destination")?;
+    #[cfg(windows)]
+    windows::relocate(from, to)?;
     Ok(())
 }
 fn copy_inside(from: &Path, to: &Path, depth: usize) -> anyhow::Result<()> {
@@ -364,7 +376,18 @@ mod tests {
         fs::create_dir(&root).unwrap();
         fs::write(root.join("plot.png"), b"data").unwrap();
         fs::write(tmp.path().join("outside.png"), b"outside").unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(tmp.path(), root.join("link")).unwrap();
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(root.join("link"))
+                .arg(tmp.path())
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
         assert_eq!(
             preview_bytes(&root, "./plot.png".as_ref()).unwrap(),
             b"data"
@@ -380,11 +403,119 @@ mod tests {
         let p = tmp.path();
         fs::write(p.join("binary"), [1, 0, 255]).unwrap();
         assert!(read_document(&p.join("binary")).is_err());
+        #[cfg(unix)]
         std::os::unix::fs::symlink(p, p.join("loop")).unwrap();
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(p.join("loop"))
+                .arg(p)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
         assert_eq!(
             visible(vec![p.into()], [p.into(), p.join("loop")].into(), true).len(),
             3
         );
         assert!(copy(&p.join("loop"), &p.join("new")).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preview_rejects_windows_directory_symlink() {
+        use super::preview_bytes;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("docs");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("plot.png"), b"data").unwrap();
+        fs::write(tmp.path().join("outside.png"), b"outside").unwrap();
+        std::os::windows::fs::symlink_dir(tmp.path(), root.join("link")).unwrap();
+        assert_eq!(
+            preview_bytes(&root, "./plot.png".as_ref()).unwrap(),
+            b"data"
+        );
+        for path in ["../outside.png", "link/outside.png", "link", "."] {
+            assert!(preview_bytes(&root, path.as_ref()).is_none());
+        }
+    }
+
+    #[cfg(windows)]
+    fn long_path(base: &std::path::Path, segments: usize) -> std::path::PathBuf {
+        let mut path = base.to_owned();
+        for index in 0..segments {
+            path.push(format!(
+                "segment_{index:02}_abcdefghijklmnopqrstuvwxyz0123456789"
+            ));
+        }
+        path
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preview_bytes_supports_paths_over_260_characters() {
+        use super::preview_bytes;
+        use std::path::Path;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = long_path(tmp.path(), 5);
+        assert!(root.as_os_str().len() > 260);
+        fs::create_dir_all(&root).unwrap();
+        let relative_dir = long_path(Path::new(""), 6);
+        let relative = relative_dir.join("plot.png");
+        assert!(relative.as_os_str().len() > 260);
+        let dir = root.join(&relative_dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("plot.png"), b"data").unwrap();
+        assert_eq!(preview_bytes(&root, &relative).unwrap(), b"data");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn relocate_supports_paths_over_260_characters() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = long_path(tmp.path(), 5);
+        fs::create_dir_all(&dir).unwrap();
+        let from = dir.join("source_filename_abcdefghijklmnopqrstuvwxyz.txt");
+        let to = dir.join("target_filename_abcdefghijklmnopqrstuvwxyz.txt");
+        assert!(from.as_os_str().len() > 260);
+        assert!(to.as_os_str().len() > 260);
+        fs::write(&from, b"source").unwrap();
+        relocate(&from, &to).unwrap();
+        assert!(!from.exists());
+        assert_eq!(fs::read(&to).unwrap(), b"source");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preview_rejects_windows_colon_components() {
+        use super::preview_bytes;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("docs");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("plot.png"), b"data").unwrap();
+        fs::write(root.join("plot.png:stream"), b"hidden").unwrap();
+        assert_eq!(
+            preview_bytes(&root, "./plot.png".as_ref()).unwrap(),
+            b"data"
+        );
+        assert!(preview_bytes(&root, "plot.png:stream".as_ref()).is_none());
+        assert!(preview_bytes(&root, "dir:stream/plot.png".as_ref()).is_none());
+    }
+
+    #[test]
+    fn move_and_copy_never_replace_an_existing_destination() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let from = root.join("source");
+        let to = root.join("target");
+        fs::write(&from, b"source").unwrap();
+        fs::write(&to, b"destination").unwrap();
+        assert!(relocate(&from, &to).is_err());
+        assert_eq!(fs::read(&from).unwrap(), b"source");
+        assert_eq!(fs::read(&to).unwrap(), b"destination");
+        assert!(copy(&from, &to).is_err());
+        assert_eq!(fs::read(&from).unwrap(), b"source");
+        assert_eq!(fs::read(&to).unwrap(), b"destination");
     }
 }

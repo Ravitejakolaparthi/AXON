@@ -15,3 +15,14 @@ jobs:
       - run: ./scripts/setup.sh
       - run: ./scripts/test.sh
       - run: ./scripts/build.sh
+
+  windows:
+    runs-on: windows-latest
+    env:
+      CARGO_BUILD_JOBS: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo check --locked --workspace --all-targets --all-features
+      - run: cargo test --locked -p axon-notebook --lib
+      - run: cargo test --locked -p axon project::files::tests
