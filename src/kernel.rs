@@ -15,19 +15,31 @@ pub fn bridge_python() -> PathBuf {
     let exe = std::env::current_exe().unwrap_or_default();
     if let Some(bin) = exe.parent() {
         if bin.ends_with("target/debug") || bin.ends_with("target/release") {
-            let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".venv/bin/python");
+            let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(if cfg!(windows) {
+                ".venv/Scripts/python.exe"
+            } else {
+                ".venv/bin/python"
+            });
             if dev.is_file() {
                 return dev;
             }
         }
         if let Some(prefix) = bin.parent() {
-            let venv = prefix.join("share/axon/venv/bin/python");
+            let venv = prefix.join(if cfg!(windows) {
+                "share/axon/venv/Scripts/python.exe"
+            } else {
+                "share/axon/venv/bin/python"
+            });
             if venv.is_file() {
                 return venv;
             }
         }
     }
-    "python3".into()
+    if cfg!(windows) {
+        "python.exe".into()
+    } else {
+        "python3".into()
+    }
 }
 
 pub fn worker(dir: &Path, tx: Sender<V>, rx: Receiver<V>) -> Result<()> {

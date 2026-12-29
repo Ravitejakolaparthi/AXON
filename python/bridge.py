@@ -88,8 +88,8 @@ class Bridge:
         self.directory = tempfile.TemporaryDirectory(prefix="axon-")
         base = self.directory.name
         self.km = KernelManager(
-            transport="ipc",
-            ip=base + "/socket",
+            transport="tcp" if os.name == "nt" else "ipc",
+            ip="127.0.0.1" if os.name == "nt" else base + "/socket",
             connection_file=base + "/connection.json",
             cache_ports=False,
         )
@@ -295,14 +295,17 @@ class Bridge:
     def start_record(self, m):
         commit = None
         try:
-            git = subprocess.run(
-                ["git", "rev-parse", "--verify", "HEAD"],
-                capture_output=True,
-                text=True,
-                timeout=2,
-                check=True,
-            )
-            commit = git.stdout.strip()
+            with tempfile.TemporaryFile() as output:
+                subprocess.run(
+                    ["git", "rev-parse", "--verify", "HEAD"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=output,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2,
+                    check=True,
+                )
+                output.seek(0)
+                commit = output.read().decode("ascii").strip()
         except (OSError, subprocess.SubprocessError):
             pass
         return dict(

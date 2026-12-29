@@ -111,7 +111,13 @@ impl Session {
             colors: Arc::new(Mutex::new(theme::palette())),
         };
         let shell = if cfg.shell.is_empty() {
-            std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
+            std::env::var("SHELL").unwrap_or_else(|_| {
+                if cfg!(windows) {
+                    "powershell.exe".into()
+                } else {
+                    "/bin/sh".into()
+                }
+            })
         } else {
             cfg.shell.clone()
         };
@@ -136,8 +142,9 @@ impl Session {
             opts.env.insert(
                 "PATH".into(),
                 format!(
-                    "{}:{}",
+                    "{}{}{}",
                     bin.display(),
+                    if cfg!(windows) { ";" } else { ":" },
                     std::env::var("PATH").unwrap_or_default()
                 ),
             );

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+import threading
 import tokenize
 from pathlib import Path
 
@@ -19,7 +20,10 @@ TOOLS = (
 )
 BUNDLED = (TOOLS / "bin/pyrefly").is_file()
 PYREFLY = (
-    TOOLS / "bin/pyrefly" if BUNDLED else Path(sys.executable).with_name("pyrefly")
+    Path(sysconfig.get_path("scripts")) / "pyrefly.exe"
+    if os.name == "nt"
+    else TOOLS / "bin/pyrefly" if BUNDLED
+    else Path(sys.executable).with_name("pyrefly")
 )
 STUBS = TOOLS if BUNDLED else Path(sysconfig.get_path("purelib"))
 
@@ -330,23 +334,70 @@ class Server:
         }
 
 
+
 def timed_out(*_):
     raise TimeoutError("Pyrefly timed out")
 
 
+def analyze_windows(server, request):
+    result = []
+
+    def worker():
+        try:
+            result.append(server.analyze(json.loads(request)))
+        except Exception as exc:
+            result.append(exc)
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    thread.join(timeout=15)
+
+    if thread.is_alive():
+        proc = server.proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+        thread.join(timeout=2)
+
+        if thread.is_alive():
+            print(json.dumps({"info": "Pyrefly timed out"}), flush=True)
+            os._exit(1)
+
+        raise TimeoutError("Pyrefly timed out")
+
+    if isinstance(result[0], Exception):
+        raise result[0]
+
+    return result[0]
+
+
 if __name__ == "__main__":
     server = Server()
-    signal.signal(signal.SIGALRM, timed_out)
+    windows = os.name == "nt"
+
+    if not windows:
+        signal.signal(signal.SIGALRM, timed_out)
+
     try:
         for request in sys.stdin:
-            signal.alarm(15)
+            if not windows:
+                signal.alarm(15)
+
             try:
-                answer = server.analyze(json.loads(request))
+                if windows:
+                    answer = analyze_windows(server, request)
+                else:
+                    answer = server.analyze(json.loads(request))
             except Exception as exc:
                 server.close()
                 answer = {"info": str(exc)}
             finally:
-                signal.alarm(0)
+                if not windows:
+                    signal.alarm(0)
+
             print(json.dumps(answer), flush=True)
     finally:
         server.close()
